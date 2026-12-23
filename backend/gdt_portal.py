@@ -405,6 +405,15 @@ FETCH_3_CASES_JS = r"""
           }
         }
       }
+      if (!invDate) {
+        const flatMatch = fullText.replace(/\s+/g, ' ').match(/Ngày\s+(\d{1,2})\s+tháng\s+(\d{1,2})\s+năm\s+(\d{4})/i);
+        if (flatMatch) {
+          invDate = `${flatMatch[1].padStart(2, '0')}/${flatMatch[2].padStart(2, '0')}/${flatMatch[3]}`;
+        }
+      }
+      if (!invDate && rowFallback && rowFallback.date) {
+        invDate = rowFallback.date;
+      }
 
       function extractField(lineList, prefixes) {
         for (let i = 0; i < lineList.length; i++) {
@@ -657,12 +666,21 @@ FETCH_3_CASES_JS = r"""
       let prevPageSig = '';
 
       const targetPagesMap = new Map();
+      const resumeTarget = onlyTargets ? onlyTargets.find(t => t.isResumePoint) : null;
+      const resumeStartPage = resumeTarget ? Math.max(1, Number(resumeTarget.page || 1)) : 1;
       let maxTargetPage = 25;
-      if (onlyTargets && onlyTargets.length > 0) {
+      if (onlyTargets && onlyTargets.length > 0 && !resumeTarget) {
         maxTargetPage = 1;
         for (const t of onlyTargets) {
           const p = Math.max(1, Number(t.page || 1));
           if (p > maxTargetPage) maxTargetPage = p;
+          if (!targetPagesMap.has(p)) targetPagesMap.set(p, []);
+          targetPagesMap.get(p).push(t);
+        }
+      } else if (onlyTargets && onlyTargets.length > 0) {
+        for (const t of onlyTargets) {
+          if (t.isResumePoint) continue;
+          const p = Math.max(1, Number(t.page || 1));
           if (!targetPagesMap.has(p)) targetPagesMap.set(p, []);
           targetPagesMap.get(p).push(t);
         }
@@ -691,6 +709,22 @@ FETCH_3_CASES_JS = r"""
             }
             if (idx >= 0 && idx < rows.length && !rowIndicesToVisit.includes(idx)) {
               rowIndicesToVisit.push(idx);
+            }
+          }
+          if (resumeTarget) {
+            if (page === resumeStartPage) {
+              let startIdx = Math.max(0, Number(resumeTarget.rowIndex || 0));
+              if (resumeTarget.invHint && resumeTarget.invHint !== 'Đầu mục') {
+                const matchedIdx = rows.findIndex(r => (r.innerText || '').includes(String(resumeTarget.invHint)));
+                if (matchedIdx >= 0) startIdx = matchedIdx;
+              }
+              for (let idx = startIdx; idx < rows.length; idx++) {
+                if (!rowIndicesToVisit.includes(idx)) rowIndicesToVisit.push(idx);
+              }
+            } else if (page > resumeStartPage) {
+              for (let idx = 0; idx < rows.length; idx++) {
+                if (!rowIndicesToVisit.includes(idx)) rowIndicesToVisit.push(idx);
+              }
             }
           }
         } else {
@@ -747,7 +781,8 @@ FETCH_3_CASES_JS = r"""
 
           const rowFallback = {
             sellerMst: sellerMstHint,
-            sellerName: sellerNameHint
+            sellerName: sellerNameHint,
+            date: rowMeta.date
           };
 
           // Ensure no lingering modal blocks row click
@@ -842,22 +877,23 @@ FETCH_3_CASES_JS = r"""
             // Close any error modal (including AntD Modal.error() with OK button, not just ×)
             closeAllModals();
             const isRateLimited = /quá nhiều|vượt quá|giới hạn/i.test(lastDiag || '');
-            if (isRateLimited) {
-              // Auto-recover: wait 65s with live countdown so GDT resets rate-limit window, then retry once
-              await sleepWithCountdown(65, (s) => `${caseLabel}: ${processedIdx}/${totalLabel} — Cổng Thuế tạm giới hạn, tự động nghỉ ${s}s rồi lấy tiếp...`);
+            if (isRateLimited || consecutiveTimeouts >= 3) {
+              // Auto-recover: wait 45s with live countdown so GDT resets rate-limit window, then retry once
+              const coolSec = isRateLimited ? 65 : 45;
+              await sleepWithCountdown(coolSec, (s) => `${caseLabel}: ${processedIdx}/${totalLabel} — Cổng Thuế tạm nghẽn/giới hạn, tự động nghỉ ${s}s rồi lấy tiếp...`);
               if (window.__gdtFetchCancel) break;
               closeAllModals();
               clickTarget.dispatchEvent(new MouseEvent('mousedown', evOpts));
               clickTarget.dispatchEvent(new MouseEvent('mouseup', evOpts));
               clickTarget.click();
-              await sleep(350);
+              await sleep(400);
               modal = await openAndWaitModal();
               if (!modal) {
                 closeAllModals();
-                setProgress(`${caseLabel}: Cổng Thuế vẫn giới hạn sau khi nghỉ 65s. Dừng để giữ dữ liệu đã lấy!`);
+                setProgress(`${caseLabel}: Cổng Thuế vẫn nghẽn sau khi nghỉ ${coolSec}s. Dừng để giữ dữ liệu đã lấy!`);
                 errors.push({
                   label: caseLabel,
-                  error: `Cổng Thuế báo tra cứu quá nhiều lần${lastDiag ? ` (${lastDiag})` : ''}. Đã tự nghỉ 65s nhưng vẫn nghẽn — hãy đợi thêm 1–2 phút rồi bấm "Quét lại".`
+                  error: `Cổng Thuế tạm giới hạn/nghẽn liên tiếp${lastDiag ? ` (${lastDiag.slice(0, 80)})` : ''}. Đã tự nghỉ ${coolSec}s nhưng chưa mở lại — hãy đợi 1–2 phút rồi bấm "Quét lại".`
                 });
                 failedItems.push({
                   caseLabel,
@@ -868,15 +904,15 @@ FETCH_3_CASES_JS = r"""
                   page,
                   rowIndex: i,
                   invHint,
-                  reason: 'Cổng Thuế giới hạn tra cứu quá nhiều lần'
+                  isResumePoint: true,
+                  reason: 'Cổng Thuế giới hạn/nghẽn liên tiếp (chạy tiếp từ đây)'
                 });
                 window.__gdtRateLimited = true;
                 break;
               }
             } else {
               const diagNote = lastDiag ? ` [${lastDiag.slice(0, 60)}]` : '';
-              const waitSec = consecutiveTimeouts >= 3 ? 15 : 5;
-              await sleepWithCountdown(waitSec, (s) => `${caseLabel}: ${processedIdx}/${totalLabel} — Cổng Thuế chậm${diagNote}, nghỉ ${s}s rồi thử lại...`);
+              await sleepWithCountdown(5, (s) => `${caseLabel}: ${processedIdx}/${totalLabel} — Cổng Thuế chậm${diagNote}, nghỉ ${s}s rồi thử lại...`);
               if (window.__gdtFetchCancel) break;
               closeAllModals();
               clickTarget.dispatchEvent(new MouseEvent('mousedown', evOpts));
@@ -950,28 +986,31 @@ FETCH_3_CASES_JS = r"""
         const searchRoots = [subPane, purchasePane];
         let nextBtn = null;
 
-        for (const sr of searchRoots) {
-          if (nextBtn) break;
-          const itemCandidates = Array.from(sr.querySelectorAll(`li.ant-pagination-item-${nextPageNum}:not(.ant-pagination-item-active) a, li.ant-pagination-item-${nextPageNum}:not(.ant-pagination-item-active)`))
-            .filter(isVisible);
-          if (itemCandidates.length > 0) { nextBtn = itemCandidates[0]; break; }
+        for (let pagTry = 0; pagTry < 2 && !nextBtn; pagTry++) {
+          for (const sr of searchRoots) {
+            if (nextBtn) break;
+            const itemCandidates = Array.from(sr.querySelectorAll(`li.ant-pagination-item-${nextPageNum}:not(.ant-pagination-item-active) a, li.ant-pagination-item-${nextPageNum}:not(.ant-pagination-item-active)`))
+              .filter(isVisible);
+            if (itemCandidates.length > 0) { nextBtn = itemCandidates[0]; break; }
 
-          const nextCandidates = Array.from(sr.querySelectorAll('li.ant-pagination-next:not(.ant-pagination-disabled) a, li.ant-pagination-next:not(.ant-pagination-disabled) button, li.ant-pagination-next:not(.ant-pagination-disabled)'))
-            .filter(isVisible);
-          if (nextCandidates.length > 0) { nextBtn = nextCandidates[0]; break; }
+            const nextCandidates = Array.from(sr.querySelectorAll('li.ant-pagination-next:not(.ant-pagination-disabled) a, li.ant-pagination-next:not(.ant-pagination-disabled) button, li.ant-pagination-next:not(.ant-pagination-disabled)'))
+              .filter(isVisible);
+            if (nextCandidates.length > 0) { nextBtn = nextCandidates[0]; break; }
 
-          const rightBtns = Array.from(sr.querySelectorAll('button, a')).filter(b => {
-            if (!isVisible(b) || b.disabled) return false;
-            if (b.closest('.ant-tabs-nav, .ant-select, .ant-calendar, .ant-picker')) return false;
-            return Boolean(b.querySelector('.anticon-right, span[aria-label="right"], svg[data-icon="right"]'));
-          });
-          if (rightBtns.length > 0) { nextBtn = rightBtns[0]; break; }
+            const rightBtns = Array.from(sr.querySelectorAll('button, a')).filter(b => {
+              if (!isVisible(b) || b.disabled) return false;
+              if (b.closest('.ant-tabs-nav, .ant-select, .ant-calendar, .ant-picker')) return false;
+              return Boolean(b.querySelector('.anticon-right, span[aria-label="right"], svg[data-icon="right"]'));
+            });
+            if (rightBtns.length > 0) { nextBtn = rightBtns[0]; break; }
 
-          const tb = getVisibleToolbarButtons(sr);
-          if (tb && tb.iconBtns && tb.iconBtns.length >= 2 && isVisible(tb.iconBtns[1])) {
-            nextBtn = tb.iconBtns[1];
-            break;
+            const tb = getVisibleToolbarButtons(sr);
+            if (tb && tb.iconBtns && tb.iconBtns.length >= 2 && isVisible(tb.iconBtns[1])) {
+              nextBtn = tb.iconBtns[1];
+              break;
+            }
           }
+          if (!nextBtn && pagTry === 0) await sleep(600);
         }
 
         if (!nextBtn || nextBtn.disabled) {
@@ -1070,8 +1109,34 @@ FETCH_3_CASES_JS = r"""
       if (typeof window.__gdtModalOpensCount !== 'number') {
         window.__gdtModalOpensCount = 0;
       }
-      for (const c of casesToRun) {
-        if (window.__gdtFetchCancel || window.__gdtRateLimited) break;
+      for (let cIdx = 0; cIdx < casesToRun.length; cIdx++) {
+        const c = casesToRun[cIdx];
+        if (window.__gdtFetchCancel || window.__gdtRateLimited) {
+          if (window.__gdtRateLimited) {
+            for (let remIdx = cIdx; remIdx < casesToRun.length; remIdx++) {
+              const rc = casesToRun[remIdx];
+              const remTargets = Array.isArray(retryTargets) && retryTargets.length > 0
+                ? retryTargets.filter(t => t.caseLabel === rc.label)
+                : null;
+              if (Array.isArray(retryTargets) && retryTargets.length > 0 && (!remTargets || remTargets.length === 0)) {
+                continue;
+              }
+              failedItems.push({
+                caseLabel: rc.label,
+                tab: rc.tab,
+                option: rc.option,
+                fromDate: fromDateStr,
+                toDate: toDateStr,
+                page: 1,
+                rowIndex: 0,
+                invHint: 'Đầu mục',
+                isResumePoint: true,
+                reason: 'Chưa quét do tạm dừng ở mục trước'
+              });
+            }
+          }
+          break;
+        }
         const caseTargets = Array.isArray(retryTargets) && retryTargets.length > 0
           ? retryTargets.filter(t => t.caseLabel === c.label)
           : null;

@@ -2224,7 +2224,7 @@ export default function App() {
                     onClick={handleRetryFailedGdt}
                     className="rounded-xl border border-amber-400 bg-amber-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-amber-600"
                   >
-                    Quét lại {fetchSummaryModal.failedItems.length} hóa đơn lỗi
+                    Chạy tiếp / Quét lại ({fetchSummaryModal.failedItems.length} mục)
                   </button>
                 )}
                 <button

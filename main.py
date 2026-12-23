@@ -353,9 +353,29 @@ class DesktopApi:
                 break
 
             if data.get("rateLimited"):
+                for rem_from, rem_to in chunks[idx:]:
+                    if retry_by_chunk is not None and (rem_from, rem_to) in retry_by_chunk:
+                        for rt in retry_by_chunk[(rem_from, rem_to)]:
+                            all_failed_items.append(rt)
+                    else:
+                        for rem_case in (
+                            "Đã cấp mã hóa đơn",
+                            "Cục Thuế đã nhận không mã",
+                            "Hóa đơn có mã khởi tạo từ máy tính tiền",
+                        ):
+                            all_failed_items.append({
+                                "caseLabel": rem_case,
+                                "fromDate": rem_from,
+                                "toDate": rem_to,
+                                "page": 1,
+                                "rowIndex": 0,
+                                "invHint": "Đầu mục",
+                                "isResumePoint": True,
+                                "reason": f"Chưa quét đợt {rem_from}–{rem_to} do tạm dừng",
+                            })
                 all_errors.append({
                     "label": "Giới hạn Cổng Thuế",
-                    "error": f"Cổng Thuế tạm giới hạn sau {len(all_invoices)} hóa đơn. Hãy chờ 1–2 phút (hoặc đăng nhập lại Cổng Thuế) rồi bấm 'Quét lại' hoặc quét tiếp phần còn lại.",
+                    "error": f"Cổng Thuế tạm giới hạn sau {len(all_invoices)} hóa đơn. Hãy chờ 1–2 phút rồi bấm 'Chạy tiếp từ chỗ lỗi' để quét tiếp phần còn lại.",
                 })
                 break
 
