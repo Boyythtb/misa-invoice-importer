@@ -189,6 +189,8 @@ class DesktopApi:
         except ValueError:
             return [(from_date, to_date)]
         today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        if end < start:
+            start, end = end, start
         if end > today and start <= today:
             end = today
         if end <= start:
@@ -224,9 +226,20 @@ class DesktopApi:
         cancelled = False
         log_file = Path(os.environ.get("APPDATA", Path.home())) / "MisaInvoiceImporter" / "gdt_ui.log"
         log_file.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            if log_file.exists() and log_file.stat().st_size > 2 * 1024 * 1024:
+                log_file.write_text("", encoding="utf-8")
+        except Exception:
+            pass
+        try:
+            self._gdt_window.evaluate_js("window.__gdtModalOpensCount = 0;")
+        except Exception:
+            pass
 
         all_invoices: list[dict[str, Any]] = []
         seen_ids: set[str] = set()
+        all_bank_records: list[dict[str, Any]] = []
+        seen_bank_ids: set[str] = set()
         agg_stats: dict[str, int] = {
             "Đã cấp mã hóa đơn": 0,
             "Cục Thuế đã nhận không mã": 0,
@@ -264,7 +277,7 @@ class DesktopApi:
             last_progress = ""
             saw_state = False
             none_streak = 0
-            for _ in range(2400):  # up to 600s per chunk
+            for _ in range(7200):  # up to 1800s (30 min) per chunk including auto-cooldowns
                 if self._gdt_cancel_requested:
                     cancelled = True
                     break
@@ -325,16 +338,25 @@ class DesktopApi:
                 all_errors.append(err)
             for fi in data.get("failedItems", []):
                 all_failed_items.append(fi)
+            for br in data.get("bankRecords", []):
+                bid = br.get("id") or f"{br.get('seller_tax_code')}_{br.get('invoice_number')}_{br.get('invoice_date')}"
+                if bid in seen_bank_ids:
+                    continue
+                seen_bank_ids.add(bid)
+                all_bank_records.append(br)
             chunk_sum = data.get("statsSummary") or {}
             agg_summary["totalChecked"] += int(chunk_sum.get("totalChecked") or 0)
             agg_summary["replacedCount"] += int(chunk_sum.get("replacedCount") or 0)
-            agg_summary["bankCount"] += int(chunk_sum.get("bankCount") or 0)
-            agg_summary["bankPreTax"] += float(chunk_sum.get("bankPreTax") or 0)
-            agg_summary["bankVat"] += float(chunk_sum.get("bankVat") or 0)
-            agg_summary["bankPayment"] += float(chunk_sum.get("bankPayment") or 0)
 
             if self._gdt_cancel_requested:
                 cancelled = True
+                break
+
+            if data.get("rateLimited"):
+                all_errors.append({
+                    "label": "Giới hạn Cổng Thuế",
+                    "error": f"Cổng Thuế tạm giới hạn sau {len(all_invoices)} hóa đơn. Hãy chờ 1–2 phút (hoặc đăng nhập lại Cổng Thuế) rồi bấm 'Quét lại' hoặc quét tiếp phần còn lại.",
+                })
                 break
 
             if idx < len(chunks):
@@ -355,7 +377,18 @@ class DesktopApi:
             except Exception:
                 pass
 
+        agg_summary["bankCount"] = len(all_bank_records)
+        agg_summary["bankPreTax"] = sum(float(b.get("total_before_tax") or 0) for b in all_bank_records)
+        agg_summary["bankVat"] = sum(float(b.get("total_vat") or 0) for b in all_bank_records)
+        agg_summary["bankPayment"] = sum(float(b.get("total_payment") or 0) for b in all_bank_records)
+
         if retry_by_chunk is None:
+            agg_summary["totalChecked"] = (
+                len(all_invoices)
+                + agg_summary["bankCount"]
+                + agg_summary["replacedCount"]
+                + len(all_failed_items)
+            )
             _send_windows_notification(
                 "MISA Invoice Importer — Quét xong Cổng Thuế",
                 f"Đã kiểm tra {agg_summary['totalChecked']} HĐ: lấy {len(all_invoices)} HĐ hàng hóa/DV, tách {agg_summary['bankCount']} HĐ ngân hàng, bỏ qua {agg_summary['replacedCount']} HĐ bị thay thế/hủy.",
@@ -370,6 +403,7 @@ class DesktopApi:
             "ok": True,
             "cancelled": cancelled,
             "invoices": all_invoices,
+            "bankInvoices": all_bank_records,
             "caseStats": [{"label": k, "count": v} for k, v in agg_stats.items()],
             "errors": all_errors,
             "failedItems": all_failed_items,
@@ -531,7 +565,15 @@ class DesktopApi:
         if not str(target).lower().endswith(".xlsx"):
             target = f"{target}.xlsx"
 
-        out_path = export_invoices_to_excel(invoices, target)
+        try:
+            out_path = export_invoices_to_excel(invoices, target)
+        except PermissionError:
+            return {
+                "ok": False,
+                "error": "Không thể ghi file Excel vì file đang được mở ở chương trình khác. Hãy đóng file Excel rồi thử lại.",
+            }
+        except Exception as exc:
+            return {"ok": False, "error": f"Lỗi khi xuất Excel: {exc}"}
         return {"ok": True, "cancelled": False, "path": str(out_path)}
 
     def open_misa_and_prepare(self, invoices: list[dict[str, Any]]) -> dict[str, Any]:
@@ -542,7 +584,10 @@ class DesktopApi:
         downloads_dir = Path.home() / "Downloads"
         downloads_dir.mkdir(parents=True, exist_ok=True)
         excel_path = downloads_dir / f"MISA_AMIS_MuaHang_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
-        export_invoices_to_excel(invoices, excel_path)
+        try:
+            export_invoices_to_excel(invoices, excel_path)
+        except Exception as exc:
+            return {"ok": False, "error": f"Lỗi tạo file Excel chuẩn bị nhập MISA: {exc}"}
 
         misa_cred = self._creds.get_credential("misa")
 

@@ -29,6 +29,13 @@ FETCH_3_CASES_JS = r"""
 
   (async function() {
     const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+    async function sleepWithCountdown(totalSec, makeMsg) {
+      for (let s = totalSec; s > 0; s--) {
+        if (window.__gdtFetchCancel) return;
+        setProgress(makeMsg(s));
+        await sleep(1000);
+      }
+    }
 
     function setProgress(msg) {
       window.__gdtFetchResult = { status: 'running', progress: msg };
@@ -115,6 +122,7 @@ FETCH_3_CASES_JS = r"""
       const start = Date.now();
       await sleep(350);
       while (Date.now() - start < timeoutMs) {
+        if (window.__gdtFetchCancel) return;
         const spinners = Array.from(document.querySelectorAll('.ant-spin-spinning, .ant-spin-dot'));
         const visibleSpin = spinners.some(s => s.offsetParent !== null);
         const loadingText = (document.body.innerText || '').includes('Đang xử lý...');
@@ -552,18 +560,46 @@ FETCH_3_CASES_JS = r"""
       return bankKeywords.some(kw => textLower.includes(kw));
     }
 
-    function extractRowTotals(subPane, rowEl) {
+    function extractRowMeta(subPane, rowEl, rowIndex) {
       const headers = Array.from(subPane.querySelectorAll('thead th')).map(th => cleanText(th).toLowerCase());
       const cells = Array.from(rowEl.querySelectorAll('td'));
-      let preTax = 0, vat = 0, payment = 0;
+      const cellAt = (idx) => (idx >= 0 && cells[idx] ? cleanText(cells[idx]) : '');
 
+      const idxSeries = headers.findIndex(h => h.includes('ký hiệu hóa đơn') || h === 'ký hiệu');
+      const idxNo = headers.findIndex(h => h.includes('số hóa đơn'));
+      const idxDate = headers.findIndex(h => h.includes('ngày lập'));
+      const idxSeller = headers.findIndex(h => h.includes('người bán') || h.includes('tên người bán'));
       const idxPre = headers.findIndex(h => h.includes('chưa thuế'));
       const idxVat = headers.findIndex(h => h.includes('tiền thuế') && !h.includes('chưa'));
       const idxPay = headers.findIndex(h => h.includes('thanh toán'));
 
-      if (idxPre >= 0 && cells[idxPre]) preTax = parseVnNumber(cleanText(cells[idxPre]));
-      if (idxVat >= 0 && cells[idxVat]) vat = parseVnNumber(cleanText(cells[idxVat]));
-      if (idxPay >= 0 && cells[idxPay]) payment = parseVnNumber(cleanText(cells[idxPay]));
+      const rawRowText = rowEl.innerText || '';
+      const seriesCell = cellAt(idxSeries);
+      const noCell = cellAt(idxNo);
+      const dateCell = cellAt(idxDate);
+      const sellerCell = cellAt(idxSeller);
+
+      const mstMatch = rawRowText.match(/MST người bán\s*:\s*([0-9-]+)/i);
+      const nameMatch = rawRowText.match(/Tên người bán\s*:\s*([^\n]+)/i);
+      const seriesMatch = rawRowText.match(/\b([12]?[A-Z]\d{2}[A-Z]{2,4})\b/i);
+      const dateMatch = rawRowText.match(/\b(\d{2}\/\d{2}\/\d{4})\b/);
+
+      let invNo = noCell;
+      if (!invNo) {
+        const noLabeled = rawRowText.match(/Số hóa đơn\s*:\s*(\d+)/i);
+        if (noLabeled) invNo = noLabeled[1];
+      }
+      if (!invNo && cells.length >= 5) {
+        // Fallback: skip STT column (index 0) and look for 1-8 digit invoice number
+        for (let c = 1; c < Math.min(cells.length, 7); c++) {
+          const t = cleanText(cells[c]);
+          if (/^\d{1,8}$/.test(t)) { invNo = t; break; }
+        }
+      }
+
+      let preTax = idxPre >= 0 && cells[idxPre] ? parseVnNumber(cleanText(cells[idxPre])) : 0;
+      let vat = idxVat >= 0 && cells[idxVat] ? parseVnNumber(cleanText(cells[idxVat])) : 0;
+      let payment = idxPay >= 0 && cells[idxPay] ? parseVnNumber(cleanText(cells[idxPay])) : 0;
 
       if (!payment && !preTax) {
         const nums = cells
@@ -586,10 +622,20 @@ FETCH_3_CASES_JS = r"""
       }
       if (!payment && (preTax || vat)) payment = preTax + vat;
       if (!preTax && payment) preTax = Math.max(0, payment - vat);
-      return { preTax, vat, payment };
+
+      return {
+        invHint: invNo || `dòng ${rowIndex + 1}`,
+        series: seriesCell || (seriesMatch ? seriesMatch[1] : ''),
+        date: dateCell || (dateMatch ? dateMatch[1] : ''),
+        sellerMst: mstMatch ? mstMatch[1].trim() : '',
+        sellerName: (nameMatch ? nameMatch[1].trim() : '') || sellerCell,
+        preTax,
+        vat,
+        payment
+      };
     }
 
-    async function scrapeCurrentResults(caseObj, results, seenKeys, errors, failedItems, statsSummary, seenBankKeys, purchasePane, totalExpected, onlyTargets) {
+    async function scrapeCurrentResults(caseObj, results, seenKeys, errors, failedItems, statsSummary, seenBankKeys, bankRecords, purchasePane, totalExpected, onlyTargets) {
       const caseLabel = caseObj.label;
       if (!totalExpected || totalExpected <= 0) return;
       let processedIdx = 0;
@@ -612,6 +658,7 @@ FETCH_3_CASES_JS = r"""
       }
 
       for (let page = 1; page <= maxTargetPage; page++) {
+        if (window.__gdtFetchCancel || window.__gdtRateLimited) break;
         if (!onlyTargets && processedIdx >= totalExpected) break;
         const subPane = getActiveSubPane(purchasePane) || purchasePane;
         const rows = Array.from(subPane.querySelectorAll('tbody.ant-table-tbody tr.ant-table-row, tbody.ant-table-tbody tr[data-row-key]'))
@@ -644,9 +691,8 @@ FETCH_3_CASES_JS = r"""
           if (!onlyTargets && processedIdx >= totalExpected) break;
           processedIdx += 1;
           const rowTextLower = cleanText(rows[i]).toLowerCase();
-          const rawRowText = rows[i].innerText || '';
-          const invNoMatch = rawRowText.match(/\b(\d{1,8})\b/);
-          const invHint = invNoMatch ? invNoMatch[1] : `dòng ${i + 1}`;
+          const rowMeta = extractRowMeta(subPane, rows[i], i);
+          const invHint = rowMeta.invHint;
 
           // Skip replaced ("Hóa đơn bị thay thế") or cancelled ("bị hủy") invoices; keep "Hóa đơn thay thế" (the new one)
           if (rowTextLower.includes('bị thay thế') || rowTextLower.includes('bị hủy')) {
@@ -656,22 +702,33 @@ FETCH_3_CASES_JS = r"""
             continue;
           }
 
-          const mstMatch = rawRowText.match(/MST người bán\s*:\s*([0-9-]+)/i);
-          const nameMatch = rawRowText.match(/Tên người bán\s*:\s*([^\n]+)/i);
-          const sellerMstHint = mstMatch ? mstMatch[1].trim() : '';
-          const sellerNameHint = nameMatch ? nameMatch[1].trim() : '';
+          const sellerMstHint = rowMeta.sellerMst;
+          const sellerNameHint = rowMeta.sellerName;
 
-          // Bank invoices: do NOT open or import into MISA, but sum their pre-tax/VAT/payment totals separately
+          // Bank invoices: do NOT open or import into MISA, but keep list + totals for user review
           if (isBankInvoiceText(rowTextLower) || isBankInvoiceText(sellerNameHint.toLowerCase())) {
             caseSkipped += 1;
-            const bankKey = `${caseLabel}_${sellerMstHint}_${invHint}`;
+            const bankDate = rowMeta.date;
+            const bankSeries = rowMeta.series;
+            const bankKey = `${sellerMstHint}_${bankSeries}_${invHint}_${bankDate}`;
             if (!seenBankKeys.has(bankKey)) {
               seenBankKeys.add(bankKey);
-              const rt = extractRowTotals(subPane, rows[i]);
               statsSummary.bankCount += 1;
-              statsSummary.bankPreTax += rt.preTax;
-              statsSummary.bankVat += rt.vat;
-              statsSummary.bankPayment += rt.payment;
+              statsSummary.bankPreTax += rowMeta.preTax;
+              statsSummary.bankVat += rowMeta.vat;
+              statsSummary.bankPayment += rowMeta.payment;
+              bankRecords.push({
+                id: `bank_${bankKey}`,
+                source_case: caseLabel,
+                invoice_date: bankDate,
+                invoice_series: bankSeries,
+                invoice_number: invHint,
+                seller_name: sellerNameHint || 'Ngân hàng',
+                seller_tax_code: sellerMstHint,
+                total_before_tax: rowMeta.preTax,
+                total_vat: rowMeta.vat,
+                total_payment: rowMeta.payment
+              });
             }
             setProgress(`${caseLabel}: ${processedIdx}/${totalLabel} — Tách riêng HĐ Ngân hàng (${statsSummary.bankCount})`);
             continue;
@@ -712,6 +769,7 @@ FETCH_3_CASES_JS = r"""
           async function openAndWaitModal() {
             viewBtn.click();
             for (let w = 0; w < 40; w++) {
+              if (window.__gdtFetchCancel) return null;
               await sleep(200);
               const modals = Array.from(document.querySelectorAll('.ant-modal-content'))
                 .filter(m => m.offsetParent !== null);
@@ -725,12 +783,20 @@ FETCH_3_CASES_JS = r"""
                   (txt.includes('Ký hiệu') && txt.includes('Mẫu số'))
                 );
               });
-              if (found) return found;
+              if (found) {
+                // Ensure any inner spinner inside the modal finishes before parsing line items
+                for (let sw = 0; sw < 15; sw++) {
+                  const innerSpin = found.querySelector('.ant-spin-spinning');
+                  if (!innerSpin || innerSpin.offsetParent === null) break;
+                  await sleep(200);
+                }
+                return found;
+              }
 
               // Detect GDT error modal/toast immediately instead of waiting full 8s
               const errModal = modals.find(m => {
                 const t = (m.innerText || '').toLowerCase();
-                return t.includes('timeout') || t.includes('lỗi') || t.includes('thất bại') || t.includes('hết phiên');
+                return t.includes('timeout') || t.includes('lỗi') || t.includes('thất bại') || t.includes('hết phiên') || t.includes('quá nhiều') || t.includes('vượt quá');
               });
               if (errModal) {
                 lastDiag = cleanText(errModal).slice(0, 120);
@@ -740,7 +806,7 @@ FETCH_3_CASES_JS = r"""
                 .find(n => {
                   if (n.offsetParent === null) return false;
                   const t = (n.innerText || '').toLowerCase();
-                  return t.includes('timeout') || t.includes('cassandra') || t.includes('lỗi');
+                  return t.includes('timeout') || t.includes('cassandra') || t.includes('lỗi') || t.includes('quá nhiều') || t.includes('vượt quá');
                 });
               if (errToast && w >= 5) {
                 lastDiag = cleanText(errToast).slice(0, 120);
@@ -753,18 +819,50 @@ FETCH_3_CASES_JS = r"""
             return null;
           }
 
+          window.__gdtModalOpensCount = (window.__gdtModalOpensCount || 0) + 1;
           let modal = await openAndWaitModal();
           if (!modal) {
             // Close any error modal (including AntD Modal.error() with OK button, not just ×)
             closeAllModals();
-            const waitSec = consecutiveTimeouts >= 1 ? 12 : 5;
-            const diagNote = lastDiag ? ` [${lastDiag}]` : '';
-            setProgress(`${caseLabel}: ${processedIdx}/${totalLabel} — Cổng Thuế chậm${diagNote}, nghỉ ${waitSec}s rồi thử lại...`);
-            await sleep(waitSec * 1000);
-            closeAllModals();
-            rows[i].click();
-            await sleep(300);
-            modal = await openAndWaitModal();
+            const isRateLimited = /quá nhiều|vượt quá|giới hạn/i.test(lastDiag || '');
+            if (isRateLimited || consecutiveTimeouts >= 2) {
+              // Auto-recover: wait 65s with live countdown so GDT resets rate-limit window, then retry once
+              await sleepWithCountdown(65, (s) => `${caseLabel}: ${processedIdx}/${totalLabel} — Cổng Thuế tạm giới hạn/nghẽn, tự động nghỉ ${s}s rồi lấy tiếp...`);
+              if (window.__gdtFetchCancel) break;
+              closeAllModals();
+              rows[i].click();
+              await sleep(300);
+              modal = await openAndWaitModal();
+              if (!modal) {
+                closeAllModals();
+                setProgress(`${caseLabel}: Cổng Thuế vẫn giới hạn sau khi nghỉ 65s. Dừng để giữ dữ liệu đã lấy!`);
+                errors.push({
+                  label: caseLabel,
+                  error: `Cổng Thuế báo tra cứu quá nhiều lần${lastDiag ? ` (${lastDiag})` : ''}. Đã tự nghỉ 65s nhưng vẫn nghẽn — hãy đợi thêm 1–2 phút rồi bấm "Quét lại".`
+                });
+                failedItems.push({
+                  caseLabel,
+                  tab: caseObj.tab,
+                  option: caseObj.option,
+                  fromDate: fromDateStr,
+                  toDate: toDateStr,
+                  page,
+                  rowIndex: i,
+                  invHint,
+                  reason: 'Cổng Thuế giới hạn tra cứu quá nhiều lần'
+                });
+                window.__gdtRateLimited = true;
+                break;
+              }
+            } else {
+              const diagNote = lastDiag ? ` [${lastDiag}]` : '';
+              await sleepWithCountdown(6, (s) => `${caseLabel}: ${processedIdx}/${totalLabel} — Cổng Thuế chậm${diagNote}, nghỉ ${s}s rồi thử lại...`);
+              if (window.__gdtFetchCancel) break;
+              closeAllModals();
+              rows[i].click();
+              await sleep(300);
+              modal = await openAndWaitModal();
+            }
           }
 
           if (modal) {
@@ -813,10 +911,16 @@ FETCH_3_CASES_JS = r"""
 
           // Always close any visible modal/confirm dialog so it never blocks the next row
           closeAllModals();
-          // Polite delay (~1.2s) so normal runs stay fast while avoiding bursts
-          await sleep(1200);
+          // Preventive breather: pause 35s after every 25 modal opens so GDT never hits "tra cứu quá nhiều lần"
+          if (!window.__gdtFetchCancel && !window.__gdtRateLimited && window.__gdtModalOpensCount % 25 === 0) {
+            await sleepWithCountdown(35, (s) => `${caseLabel}: Đã mở ${window.__gdtModalOpensCount} HĐ — tự nghỉ ${s}s tránh Cổng Thuế chặn...`);
+          } else {
+            // Polite delay (~1.2s) so normal runs stay fast while avoiding bursts
+            await sleep(1200);
+          }
         }
 
+        if (window.__gdtFetchCancel || window.__gdtRateLimited) break;
         if (!onlyTargets && processedIdx >= totalExpected) break;
         if (onlyTargets && page >= maxTargetPage) break;
         const nextPageNum = page + 1;
@@ -860,7 +964,17 @@ FETCH_3_CASES_JS = r"""
         nextBtn.click();
         await sleep(600);
         await waitForLoadingDone(20000);
-        await sleep(1200);
+        // Wait for Ant Design table DOM rows to actually swap to the next page
+        for (let pw = 0; pw < 20; pw++) {
+          if (window.__gdtFetchCancel) break;
+          const spNow = getActiveSubPane(purchasePane) || purchasePane;
+          const rowsNow = Array.from(spNow.querySelectorAll('tbody.ant-table-tbody tr.ant-table-row, tbody.ant-table-tbody tr[data-row-key]'))
+            .filter(r => r.offsetParent !== null);
+          const sigNow = rowsNow.map(r => cleanText(r).slice(0, 80)).join('|');
+          if (rowsNow.length > 0 && sigNow !== prevPageSig) break;
+          await sleep(300);
+        }
+        await sleep(500);
       }
     }
 
@@ -914,6 +1028,7 @@ FETCH_3_CASES_JS = r"""
       const failedItems = [];
       const seenKeys = new Set();
       const seenBankKeys = new Set();
+      const bankRecords = [];
       const statsSummary = {
         totalChecked: 0,
         replacedCount: 0,
@@ -929,8 +1044,12 @@ FETCH_3_CASES_JS = r"""
         { tab: 'Hóa đơn có mã khởi tạo từ máy tính tiền', option: 'Cục Thuế đã nhận hóa đơn có mã khởi tạo từ máy tính tiền', label: 'Hóa đơn có mã khởi tạo từ máy tính tiền' }
       ];
 
+      window.__gdtRateLimited = false;
+      if (typeof window.__gdtModalOpensCount !== 'number') {
+        window.__gdtModalOpensCount = 0;
+      }
       for (const c of casesToRun) {
-        if (window.__gdtFetchCancel) break;
+        if (window.__gdtFetchCancel || window.__gdtRateLimited) break;
         const caseTargets = Array.isArray(retryTargets) && retryTargets.length > 0
           ? retryTargets.filter(t => t.caseLabel === c.label)
           : null;
@@ -943,7 +1062,7 @@ FETCH_3_CASES_JS = r"""
           const tabEl = tabs.find(t => cleanText(t) === c.tab && t.offsetParent !== null);
           if (tabEl) {
             tabEl.click();
-            await sleep(450);
+            await sleep(500);
           }
 
           const dateState = await setDateRangeIfPossible(purchasePane);
@@ -953,13 +1072,13 @@ FETCH_3_CASES_JS = r"""
           const searchBtn = findButtonByText('Tìm kiếm', purchasePane);
           if (searchBtn) {
             searchBtn.click();
-            await sleep(500);
+            await sleep(800);
             await waitForLoadingDone(20000);
           }
 
           // Wait for "Có N kết quả" to be rendered in the active pane BEFORE scraping
           let totalExpected = null;
-          for (let tTry = 0; tTry < 20; tTry++) {
+          for (let tTry = 0; tTry < 24; tTry++) {
             const subPaneNow = getActiveSubPane(purchasePane) || purchasePane;
             const subTxt = subPaneNow.innerText || '';
             const mSub = subTxt.match(/Có\s+(\d+)\s+kết quả/i);
@@ -969,7 +1088,7 @@ FETCH_3_CASES_JS = r"""
               const parsedTotal = parseInt(mTotal[1], 10);
               const visibleRowsNow = Array.from(subPaneNow.querySelectorAll('tbody.ant-table-tbody tr.ant-table-row, tbody.ant-table-tbody tr[data-row-key]'))
                 .filter(r => r.offsetParent !== null);
-              if (parsedTotal === 0 || visibleRowsNow.length > 0 || tTry >= 10) {
+              if ((parsedTotal === 0 && tTry >= 3) || visibleRowsNow.length > 0 || tTry >= 12) {
                 totalExpected = parsedTotal;
                 break;
               }
@@ -990,7 +1109,7 @@ FETCH_3_CASES_JS = r"""
 
           const beforeCount = results.length;
           if (totalExpected > 0) {
-            await scrapeCurrentResults(c, results, seenKeys, errors, failedItems, statsSummary, seenBankKeys, purchasePane, totalExpected, caseTargets);
+            await scrapeCurrentResults(c, results, seenKeys, errors, failedItems, statsSummary, seenBankKeys, bankRecords, purchasePane, totalExpected, caseTargets);
           }
           caseCounts[c.label] = results.length - beforeCount;
         } catch (err) {
@@ -1001,7 +1120,16 @@ FETCH_3_CASES_JS = r"""
       const caseStats = Object.entries(caseCounts).map(([label, count]) => ({ label, count }));
       window.__gdtFetchResult = {
         status: 'done',
-        payload: { ok: true, results, caseStats, errors, failedItems, statsSummary }
+        payload: {
+          ok: true,
+          results,
+          caseStats,
+          errors,
+          failedItems,
+          statsSummary,
+          bankRecords,
+          rateLimited: Boolean(window.__gdtRateLimited)
+        }
       };
     } catch (topErr) {
       window.__gdtFetchResult = {

@@ -54,6 +54,19 @@ export interface ParseError {
   error: string
 }
 
+export interface BankInvoiceSummary {
+  id: string
+  source_case: string
+  invoice_date: string
+  invoice_series: string
+  invoice_number: string
+  seller_name: string
+  seller_tax_code: string
+  total_before_tax: number
+  total_vat: number
+  total_payment: number
+}
+
 export interface GdtStatsSummary {
   totalChecked: number
   replacedCount: number
@@ -165,6 +178,7 @@ declare global {
           cancelled?: boolean
           need_login?: boolean
           invoices?: ParsedInvoice[]
+          bankInvoices?: BankInvoiceSummary[]
           caseStats?: { label: string; count: number }[]
           errors?: { label: string; error: string }[]
           failedItems?: FailedGdtItem[]
@@ -176,6 +190,7 @@ declare global {
           cancelled?: boolean
           need_login?: boolean
           invoices?: ParsedInvoice[]
+          bankInvoices?: BankInvoiceSummary[]
           caseStats?: { label: string; count: number }[]
           errors?: { label: string; error: string }[]
           failedItems?: FailedGdtItem[]

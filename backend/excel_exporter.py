@@ -183,6 +183,27 @@ def export_invoices_to_excel(invoices: list[dict[str, Any]], output_path: str | 
     for inv in invoices:
         inv_date = inv.get("invoice_date", "")
         items = inv.get("items") or []
+        if not items and (float(inv.get("total_before_tax") or 0) > 0 or float(inv.get("total_payment") or 0) > 0):
+            items = [
+                {
+                    "is_warehouse": False,
+                    "item_code": "CPMH",
+                    "item_name": inv.get("description") or f"Hóa đơn {inv.get('invoice_series', '')}-{inv.get('invoice_number', '')}",
+                    "unit": "",
+                    "quantity": 1,
+                    "unit_price": float(inv.get("total_before_tax") or 0),
+                    "amount": float(inv.get("total_before_tax") or 0),
+                    "vat_rate": None,
+                    "vat_label": "0%",
+                    "vat_amount": float(inv.get("total_vat") or 0),
+                    "debit_account": "6427",
+                    "credit_account": "331",
+                    "vat_account": "1331",
+                    "warehouse_code": "",
+                    "cost_item_code": "",
+                    "vat_group": "1",
+                }
+            ]
 
         # Track per-invoice voucher numbers if an invoice splits into warehouse vs non-warehouse
         inv_nk_no = ""

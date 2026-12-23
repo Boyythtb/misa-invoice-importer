@@ -19,7 +19,7 @@ import {
   UploadCloud,
   X,
 } from 'lucide-react'
-import type { FailedGdtItem, GdtStatsSummary, InvoiceItem, ParseError, ParsedInvoice } from './types'
+import type { BankInvoiceSummary, FailedGdtItem, GdtStatsSummary, InvoiceItem, ParseError, ParsedInvoice } from './types'
 
 const PURCHASE_TYPES = [
   'Mua hàng trong nước không qua kho',
@@ -75,13 +75,15 @@ export default function App() {
   const initialRange = useMemo(() => defaultDateRange(), [])
   const [invoices, setInvoices] = useState<ParsedInvoice[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [viewMode, setViewMode] = useState<'items' | 'invoices'>('items')
+  const [viewMode, setViewMode] = useState<'items' | 'invoices' | 'bank'>('items')
   const [searchQuery, setSearchQuery] = useState('')
   const [caseFilter, setCaseFilter] = useState<string>('ALL')
   const [fromDate, setFromDate] = useState(initialRange.from)
   const [toDate, setToDate] = useState(initialRange.to)
   const [defaultWarehouse, setDefaultWarehouse] = useState('152')
   const [gdtStats, setGdtStats] = useState<{ label: string; count: number }[]>([])
+  const [gdtSummary, setGdtSummary] = useState<GdtStatsSummary | null>(null)
+  const [bankInvoices, setBankInvoices] = useState<BankInvoiceSummary[]>([])
   const [isDragging, setIsDragging] = useState(false)
   const [isBusy, setIsBusy] = useState(false)
   const [toast, setToast] = useState<{
@@ -166,16 +168,20 @@ export default function App() {
     const timer = setInterval(async () => {
       const api = window.pywebview?.api
       if (!api) return
-      const status = await api.check_gdt_logged_in()
-      if (!status.window_open) {
-        setWaitingGdtLogin(false)
-        return
-      }
-      if (status.logged_in && !autoFetchedRef.current) {
-        autoFetchedRef.current = true
-        setWaitingGdtLogin(false)
-        showToast('info', 'Đã đăng nhập Cổng Thuế thành công! Đang tự động lấy hóa đơn trong tháng...')
-        await handleFetchGdt()
+      try {
+        const status = await api.check_gdt_logged_in()
+        if (!status.window_open) {
+          setWaitingGdtLogin(false)
+          return
+        }
+        if (status.logged_in && !autoFetchedRef.current) {
+          autoFetchedRef.current = true
+          setWaitingGdtLogin(false)
+          showToast('info', 'Đã đăng nhập Cổng Thuế thành công! Đang tự động lấy hóa đơn trong tháng...')
+          await handleFetchGdt()
+        }
+      } catch {
+        // ignore transient pywebview bridge errors while window opens/closes
       }
     }, 1800)
     return () => clearInterval(timer)
@@ -268,6 +274,8 @@ export default function App() {
     setParseErrors([])
     if (mode === 'replace') {
       setGdtStats([])
+      setGdtSummary(null)
+      setBankInvoices([])
     }
     setGdtProgressText('Đang kết nối Cổng Thuế TCT...')
     const progTimer = setInterval(async () => {
@@ -331,6 +339,34 @@ export default function App() {
         bankPreTax: 0,
         bankVat: 0,
         bankPayment: 0,
+      }
+
+      const nextBanks = res.bankInvoices || []
+      if (mode === 'replace') {
+        setBankInvoices(nextBanks)
+      } else if (nextBanks.length > 0) {
+        setBankInvoices((prev) => {
+          const seen = new Set(prev.map((b) => b.id))
+          return [...prev, ...nextBanks.filter((b) => !seen.has(b.id))]
+        })
+      }
+
+      const nextSum = res.statsSummary || defaultSum
+      if (mode === 'replace') {
+        setGdtSummary(nextSum)
+      } else {
+        setGdtSummary((prev) =>
+          prev
+            ? {
+                totalChecked: prev.totalChecked + nextSum.totalChecked,
+                replacedCount: prev.replacedCount + nextSum.replacedCount,
+                bankCount: prev.bankCount + nextSum.bankCount,
+                bankPreTax: prev.bankPreTax + nextSum.bankPreTax,
+                bankVat: prev.bankVat + nextSum.bankVat,
+                bankPayment: prev.bankPayment + nextSum.bankPayment,
+              }
+            : nextSum
+        )
       }
 
       setFetchSummaryModal({
@@ -413,6 +449,41 @@ export default function App() {
       const recVat = recovered.reduce((s, inv) => s + (inv.total_vat || 0), 0)
       const recPayment = recovered.reduce((s, inv) => s + (inv.total_payment || 0), 0)
 
+      const retriedBanks = res.bankInvoices || []
+      let addedBanks: BankInvoiceSummary[] = []
+      if (retriedBanks.length > 0) {
+        const existingBankIds = new Set(bankInvoices.map((b) => b.id))
+        addedBanks = retriedBanks.filter((b) => !existingBankIds.has(b.id))
+        if (addedBanks.length > 0) {
+          setBankInvoices((prev) => {
+            const seen = new Set(prev.map((b) => b.id))
+            return [...prev, ...addedBanks.filter((b) => !seen.has(b.id))]
+          })
+        }
+      }
+      const addedBankPre = addedBanks.reduce((s, b) => s + (b.total_before_tax || 0), 0)
+      const addedBankVat = addedBanks.reduce((s, b) => s + (b.total_vat || 0), 0)
+      const addedBankPay = addedBanks.reduce((s, b) => s + (b.total_payment || 0), 0)
+      const addedReplaced = res.statsSummary?.replacedCount || 0
+
+      const baseSum = prevSummary?.statsSummary || {
+        totalChecked: (prevSummary?.totalInvoices || 0) + recovered.length,
+        replacedCount: 0,
+        bankCount: 0,
+        bankPreTax: 0,
+        bankVat: 0,
+        bankPayment: 0,
+      }
+      const nextSum: GdtStatsSummary = {
+        totalChecked: baseSum.totalChecked,
+        replacedCount: baseSum.replacedCount + addedReplaced,
+        bankCount: baseSum.bankCount + addedBanks.length,
+        bankPreTax: baseSum.bankPreTax + addedBankPre,
+        bankVat: baseSum.bankVat + addedBankVat,
+        bankPayment: baseSum.bankPayment + addedBankPay,
+      }
+      setGdtSummary(nextSum)
+
       setFetchSummaryModal({
         cancelled: Boolean(res.cancelled),
         fromDate: prevSummary?.fromDate || toDDMMYYYY(fromDate),
@@ -427,19 +498,14 @@ export default function App() {
         caseStats: Array.from(mergedStatsMap.entries()).map(([label, count]) => ({ label, count })),
         errorCount: res.errors?.length || 0,
         failedItems: res.failedItems || [],
-        statsSummary: prevSummary?.statsSummary || {
-          totalChecked: (prevSummary?.totalInvoices || 0) + recovered.length,
-          replacedCount: 0,
-          bankCount: 0,
-          bankPreTax: 0,
-          bankVat: 0,
-          bankPayment: 0,
-        },
+        statsSummary: nextSum,
       })
       showToast(
         recovered.length > 0 ? 'success' : 'info',
         `Đã quét lại: lấy thêm được ${recovered.length}/${itemsToRetry.length} hóa đơn!`
       )
+    } catch (err) {
+      showToast('error', `Lỗi khi quét lại hóa đơn: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       clearInterval(progTimer)
       setGdtProgressText('')
@@ -703,30 +769,38 @@ export default function App() {
   const handleSaveSupplierRule = async (inv: ParsedInvoice) => {
     const api = window.pywebview?.api
     if (!api) return
-    const firstItem = inv.items[0]
-    await api.save_supplier_rule({
-      tax_code: inv.seller_tax_code,
-      supplier_code: inv.supplier_code,
-      supplier_name: inv.seller_name,
-      purchase_type: inv.purchase_type,
-      payment_status: inv.payment_status,
-      default_debit_account: firstItem?.debit_account || '6427',
-      default_credit_account: firstItem?.credit_account || '331',
-    })
-    for (const item of inv.items) {
-      if (item.item_code || item.warehouse_code || item.debit_account !== '6427') {
-        await api.save_item_rule({
-          item_name: item.item_name,
-          item_code: item.item_code,
-          debit_account: item.debit_account,
-          warehouse_code: item.warehouse_code,
-        })
-      }
+    if (!inv.seller_tax_code) {
+      showToast('error', 'Hóa đơn này chưa có Mã số thuế NCC nên không thể lưu quy tắc theo MST.')
+      return
     }
-    showToast(
-      'success',
-      `Đã ghi nhớ Mã NCC "${inv.supplier_code}" và quy tắc hạch toán cho MST ${inv.seller_tax_code}.`
-    )
+    try {
+      const firstItem = inv.items[0]
+      await api.save_supplier_rule({
+        tax_code: inv.seller_tax_code,
+        supplier_code: inv.supplier_code,
+        supplier_name: inv.seller_name,
+        purchase_type: inv.purchase_type,
+        payment_status: inv.payment_status,
+        default_debit_account: firstItem?.debit_account || '6427',
+        default_credit_account: firstItem?.credit_account || '331',
+      })
+      for (const item of inv.items) {
+        if (item.item_code || item.warehouse_code || item.debit_account !== '6427') {
+          await api.save_item_rule({
+            item_name: item.item_name,
+            item_code: item.item_code,
+            debit_account: item.debit_account,
+            warehouse_code: item.warehouse_code,
+          })
+        }
+      }
+      showToast(
+        'success',
+        `Đã ghi nhớ Mã NCC "${inv.supplier_code}" và quy tắc hạch toán cho MST ${inv.seller_tax_code}.`
+      )
+    } catch (err) {
+      showToast('error', `Lỗi khi lưu quy tắc: ${err instanceof Error ? err.message : String(err)}`)
+    }
   }
 
   const handleRemoveInvoice = (id: string) => {
@@ -941,7 +1015,9 @@ export default function App() {
               max={getTodayIso()}
               onChange={(e) => {
                 const maxD = getTodayIso()
-                setFromDate(e.target.value > maxD ? maxD : e.target.value)
+                const val = e.target.value > maxD ? maxD : e.target.value
+                setFromDate(val)
+                if (val && toDate && val > toDate) setToDate(val)
               }}
               className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-medium focus:border-blue-500 focus:outline-none"
             />
@@ -952,7 +1028,9 @@ export default function App() {
               max={getTodayIso()}
               onChange={(e) => {
                 const maxD = getTodayIso()
-                setToDate(e.target.value > maxD ? maxD : e.target.value)
+                const val = e.target.value > maxD ? maxD : e.target.value
+                setToDate(val)
+                if (val && fromDate && val < fromDate) setFromDate(val)
               }}
               className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-medium focus:border-blue-500 focus:outline-none"
             />
@@ -993,31 +1071,55 @@ export default function App() {
       {/* Summary Strip */}
       <div className="grid grid-cols-4 gap-3 border-b border-slate-200 bg-slate-100/70 px-5 py-2">
         <div className="rounded-lg border border-slate-200 bg-white px-3.5 py-1.5">
-          <div className="text-[11px] font-medium text-slate-500">Hóa đơn / Dòng hàng</div>
+          <div className="text-[11px] font-medium text-slate-500">Hóa đơn / Dòng hàng (vào MISA)</div>
           <div className="text-base font-bold tabular-nums text-slate-900">
             {totals.count} HĐ • {totals.items} dòng{' '}
             <span className="text-xs font-semibold text-blue-700">
               ({totals.warehouseItems} nhập kho)
             </span>
           </div>
+          {gdtSummary && (gdtSummary.bankCount > 0 || gdtSummary.replacedCount > 0) && (
+            <div className="mt-0.5 text-[11px] text-teal-700">
+              Ngân hàng: <strong>{gdtSummary.bankCount}</strong> HĐ (ko nhập) • Tổng check:{' '}
+              <strong>{gdtSummary.totalChecked}</strong>
+            </div>
+          )}
         </div>
         <div className="rounded-lg border border-slate-200 bg-white px-3.5 py-1.5">
-          <div className="text-[11px] font-medium text-slate-500">Tổng tiền hàng chưa thuế</div>
+          <div className="text-[11px] font-medium text-slate-500">Tiền chưa thuế (vào MISA)</div>
           <div className="text-base font-bold tabular-nums text-slate-900">
             {formatVND(totals.beforeTax)} đ
           </div>
+          {gdtSummary && gdtSummary.bankPreTax > 0 && (
+            <div className="mt-0.5 text-[11px] text-slate-600">
+              Tổng (HH+NH): <strong>{formatVND(totals.beforeTax + gdtSummary.bankPreTax)}</strong> •{' '}
+              <span className="text-teal-700">NH: -{formatVND(gdtSummary.bankPreTax)}</span>
+            </div>
+          )}
         </div>
         <div className="rounded-lg border border-slate-200 bg-white px-3.5 py-1.5">
-          <div className="text-[11px] font-medium text-slate-500">Tổng thuế GTGT</div>
+          <div className="text-[11px] font-medium text-slate-500">Thuế GTGT (vào MISA)</div>
           <div className="text-base font-bold tabular-nums text-blue-700">
             {formatVND(totals.vat)} đ
           </div>
+          {gdtSummary && gdtSummary.bankVat > 0 && (
+            <div className="mt-0.5 text-[11px] text-slate-600">
+              Tổng (HH+NH): <strong>{formatVND(totals.vat + gdtSummary.bankVat)}</strong> •{' '}
+              <span className="text-teal-700">NH: -{formatVND(gdtSummary.bankVat)}</span>
+            </div>
+          )}
         </div>
         <div className="rounded-lg border border-slate-200 bg-white px-3.5 py-1.5">
-          <div className="text-[11px] font-medium text-slate-500">Tổng tiền thanh toán</div>
+          <div className="text-[11px] font-medium text-slate-500">Tổng thanh toán (vào MISA)</div>
           <div className="text-base font-bold tabular-nums text-emerald-700">
             {formatVND(totals.payment)} đ
           </div>
+          {gdtSummary && gdtSummary.bankPayment > 0 && (
+            <div className="mt-0.5 text-[11px] text-slate-600">
+              Tổng (HH+NH): <strong>{formatVND(totals.payment + gdtSummary.bankPayment)}</strong> •{' '}
+              <span className="text-teal-700">NH: -{formatVND(gdtSummary.bankPayment)}</span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -1082,7 +1184,7 @@ export default function App() {
       )}
 
       {/* Main Content */}
-      {invoices.length === 0 ? (
+      {invoices.length === 0 && bankInvoices.length === 0 ? (
         <div className="flex flex-1 items-center justify-center p-8">
           <div
             onClick={handleOpenGdtPortal}
@@ -1155,6 +1257,16 @@ export default function App() {
                 <ListChecks className="h-4 w-4" />
                 Chi tiết từng hóa đơn ({invoices.length})
               </button>
+              <button
+                onClick={() => setViewMode('bank')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  viewMode === 'bank'
+                    ? 'bg-teal-700 text-white shadow-sm'
+                    : 'bg-teal-50 text-teal-800 hover:bg-teal-100'
+                }`}
+              >
+                HĐ Ngân hàng ({bankInvoices.length}) — Ko nhập MISA
+              </button>
 
               <div className="relative ml-2">
                 <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
@@ -1206,7 +1318,73 @@ export default function App() {
             )}
           </div>
 
-          {viewMode === 'items' ? (
+          {viewMode === 'bank' ? (
+            <div className="flex min-h-0 flex-1 flex-col p-4">
+              <div className="mb-2 flex items-center justify-between rounded-lg border border-teal-200 bg-teal-50 px-4 py-2 text-xs text-teal-900">
+                <span>
+                  Danh sách <strong>{bankInvoices.length} hóa đơn Ngân hàng</strong> để bạn đọc
+                  kiểm tra đối chiếu — <strong>KHÔNG</strong> đưa vào file Excel nhập MISA AMIS.
+                </span>
+                <span className="font-bold">
+                  Tổng TT Ngân hàng: {formatVND(bankInvoices.reduce((s, b) => s + (b.total_payment || 0), 0))} đ
+                </span>
+              </div>
+              <div className="flex-1 overflow-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700 shadow-sm">
+                    <tr className="border-b border-slate-200">
+                      <th className="px-3 py-2.5 text-center font-semibold">STT</th>
+                      <th className="px-3 py-2.5 font-semibold">Ngày HĐ</th>
+                      <th className="px-3 py-2.5 font-semibold">Ký hiệu / Số HĐ</th>
+                      <th className="px-3 py-2.5 font-semibold">Ngân hàng / MST</th>
+                      <th className="px-3 py-2.5 font-semibold">Nguồn</th>
+                      <th className="px-3 py-2.5 text-right font-semibold">Tiền chưa thuế</th>
+                      <th className="px-3 py-2.5 text-right font-semibold">Thuế GTGT</th>
+                      <th className="px-3 py-2.5 text-right font-semibold">Tổng thanh toán</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {bankInvoices
+                      .filter((b) => {
+                        const q = searchQuery.trim().toLowerCase()
+                        if (!q) return true
+                        return (
+                          b.seller_name.toLowerCase().includes(q) ||
+                          b.seller_tax_code.toLowerCase().includes(q) ||
+                          b.invoice_number.toLowerCase().includes(q)
+                        )
+                      })
+                      .map((b, idx) => (
+                        <tr key={b.id} className="hover:bg-teal-50/40">
+                          <td className="px-3 py-2 text-center text-slate-500">{idx + 1}</td>
+                          <td className="px-3 py-2 whitespace-nowrap">{b.invoice_date || '—'}</td>
+                          <td className="px-3 py-2 whitespace-nowrap font-medium text-teal-800">
+                            {b.invoice_series ? `${b.invoice_series}-` : ''}
+                            {b.invoice_number}
+                          </td>
+                          <td className="px-3 py-2">
+                            <div className="font-medium text-slate-800">{b.seller_name}</div>
+                            {b.seller_tax_code && (
+                              <div className="text-[11px] text-slate-500">MST: {b.seller_tax_code}</div>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-[11px] text-slate-600">{b.source_case}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {formatVND(b.total_before_tax)}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums text-blue-700">
+                            {formatVND(b.total_vat)}
+                          </td>
+                          <td className="px-3 py-2 text-right font-semibold tabular-nums text-teal-800">
+                            {formatVND(b.total_payment)}
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : viewMode === 'items' ? (
             /* Full Items Table for Warehouse vs Non-Warehouse Selection */
             <div className="flex min-h-0 flex-1 flex-col p-4">
               <div className="flex-1 overflow-auto rounded-xl border border-slate-200 bg-white shadow-sm">
