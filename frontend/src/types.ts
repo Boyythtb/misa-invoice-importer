@@ -176,6 +176,7 @@ declare global {
         ) => Promise<{
           ok: boolean
           cancelled?: boolean
+          rateLimited?: boolean
           need_login?: boolean
           invoices?: ParsedInvoice[]
           bankInvoices?: BankInvoiceSummary[]
@@ -188,6 +189,7 @@ declare global {
         retry_failed_gdt_invoices: (failedItems: FailedGdtItem[]) => Promise<{
           ok: boolean
           cancelled?: boolean
+          rateLimited?: boolean
           need_login?: boolean
           invoices?: ParsedInvoice[]
           bankInvoices?: BankInvoiceSummary[]

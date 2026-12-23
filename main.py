@@ -224,6 +224,7 @@ class DesktopApi:
 
         self._gdt_cancel_requested = False
         cancelled = False
+        hit_rate_limit = False
         log_file = Path(os.environ.get("APPDATA", Path.home())) / "MisaInvoiceImporter" / "gdt_ui.log"
         log_file.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -353,6 +354,7 @@ class DesktopApi:
                 break
 
             if data.get("rateLimited"):
+                hit_rate_limit = True
                 for rem_from, rem_to in chunks[idx:]:
                     if retry_by_chunk is not None and (rem_from, rem_to) in retry_by_chunk:
                         for rt in retry_by_chunk[(rem_from, rem_to)]:
@@ -391,7 +393,13 @@ class DesktopApi:
 
         self._gdt_progress = ""
         self._gdt_cancel_requested = False
-        if (all_invoices or retry_by_chunk is not None) and self._gdt_window is not None:
+        if hit_rate_limit and self._gdt_window is not None:
+            try:
+                self._gdt_window.destroy()
+            except Exception:
+                pass
+            self._gdt_window = None
+        elif (all_invoices or retry_by_chunk is not None) and self._gdt_window is not None:
             try:
                 self._gdt_window.hide()
             except Exception:
@@ -422,6 +430,7 @@ class DesktopApi:
         return {
             "ok": True,
             "cancelled": cancelled,
+            "rateLimited": hit_rate_limit,
             "invoices": all_invoices,
             "bankInvoices": all_bank_records,
             "caseStats": [{"label": k, "count": v} for k, v in agg_stats.items()],

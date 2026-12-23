@@ -96,6 +96,7 @@ export default function App() {
   const [showFetchModeModal, setShowFetchModeModal] = useState(false)
   const [fetchSummaryModal, setFetchSummaryModal] = useState<{
     cancelled: boolean
+    rateLimited?: boolean
     fromDate: string
     toDate: string
     totalInvoices: number
@@ -127,6 +128,10 @@ export default function App() {
   const [showUpdateModal, setShowUpdateModal] = useState(false)
   const [isUpdating, setIsUpdating] = useState(false)
   const autoFetchedRef = useRef(false)
+  const pendingResumeRef = useRef<{
+    items: FailedGdtItem[]
+    summary: typeof fetchSummaryModal
+  } | null>(null)
 
   useEffect(() => {
     const loadCreds = async () => {
@@ -177,8 +182,15 @@ export default function App() {
         if (status.logged_in && !autoFetchedRef.current) {
           autoFetchedRef.current = true
           setWaitingGdtLogin(false)
-          showToast('info', 'Đã đăng nhập Cổng Thuế thành công! Đang tự động lấy hóa đơn trong tháng...')
-          await handleFetchGdt()
+          const pending = pendingResumeRef.current
+          if (pending) {
+            pendingResumeRef.current = null
+            showToast('info', 'Đã đăng nhập lại Cổng Thuế! Đang tự động chạy tiếp từ hóa đơn bị dừng...')
+            await handleRetryFailedGdt(pending.items, pending.summary, true)
+          } else {
+            showToast('info', 'Đã đăng nhập Cổng Thuế thành công! Đang tự động lấy hóa đơn trong tháng...')
+            await handleFetchGdt()
+          }
         }
       } catch {
         // ignore transient pywebview bridge errors while window opens/closes
@@ -371,6 +383,7 @@ export default function App() {
 
       setFetchSummaryModal({
         cancelled: Boolean(res.cancelled),
+        rateLimited: Boolean(res.rateLimited),
         fromDate: toDDMMYYYY(fromDate),
         toDate: toDDMMYYYY(toDate),
         totalInvoices: list.length,
@@ -405,15 +418,40 @@ export default function App() {
     }
   }
 
-  const handleRetryFailedGdt = async () => {
+  const handleRetryFailedGdt = async (
+    overrideItems?: FailedGdtItem[],
+    overrideSummary?: typeof fetchSummaryModal,
+    skipLoginCheck = false
+  ) => {
     const api = window.pywebview?.api
-    const itemsToRetry = fetchSummaryModal?.failedItems || []
+    const prevSummary = overrideSummary !== undefined ? overrideSummary : fetchSummaryModal
+    const itemsToRetry = overrideItems || prevSummary?.failedItems || []
     if (!api || !itemsToRetry.length) return
-    const prevSummary = fetchSummaryModal
+
+    if (!skipLoginCheck) {
+      try {
+        const loginStatus = await api.check_gdt_logged_in()
+        if (!loginStatus.window_open || !loginStatus.logged_in) {
+          pendingResumeRef.current = { items: itemsToRetry, summary: prevSummary }
+          autoFetchedRef.current = false
+          setWaitingGdtLogin(true)
+          setFetchSummaryModal(null)
+          await api.open_gdt_portal()
+          showToast(
+            'info',
+            'Đã mở cửa sổ Cổng Thuế mới — hãy nhập Captcha & Đăng nhập lại, app sẽ TỰ ĐỘNG chạy tiếp từ hóa đơn bị dừng!'
+          )
+          return
+        }
+      } catch {
+        // continue to retry call which will prompt login if needed
+      }
+    }
+
     setFetchSummaryModal(null)
     setIsBusy(true)
     setParseErrors([])
-    setGdtProgressText(`Đang chuẩn bị quét lại ${itemsToRetry.length} hóa đơn lỗi...`)
+    setGdtProgressText(`Đang chuẩn bị chạy tiếp ${itemsToRetry.length} mục...`)
     const progTimer = setInterval(async () => {
       try {
         const p = await api.get_gdt_progress()
@@ -486,6 +524,7 @@ export default function App() {
 
       setFetchSummaryModal({
         cancelled: Boolean(res.cancelled),
+        rateLimited: Boolean(res.rateLimited),
         fromDate: prevSummary?.fromDate || toDDMMYYYY(fromDate),
         toDate: prevSummary?.toDate || toDDMMYYYY(toDate),
         totalInvoices: (prevSummary?.totalInvoices || 0) + recovered.length,
@@ -2218,13 +2257,23 @@ export default function App() {
                 </div>
               )}
 
+              {fetchSummaryModal.rateLimited && (
+                <div className="rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs text-blue-900">
+                  <strong>Đã tự đóng phiên Cổng Thuế bị nghẽn.</strong> Bấm nút bên dưới để mở
+                  trang đăng nhập mới — sau khi bạn nhập Captcha xong, app sẽ{' '}
+                  <strong>tự động chạy tiếp từ đúng hóa đơn bị dừng</strong>.
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                 {fetchSummaryModal.failedItems.length > 0 && (
                   <button
-                    onClick={handleRetryFailedGdt}
+                    onClick={() => handleRetryFailedGdt()}
                     className="rounded-xl border border-amber-400 bg-amber-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-amber-600"
                   >
-                    Chạy tiếp / Quét lại ({fetchSummaryModal.failedItems.length} mục)
+                    {fetchSummaryModal.rateLimited
+                      ? `Đăng nhập lại & Chạy tiếp (${fetchSummaryModal.failedItems.length} mục)`
+                      : `Chạy tiếp / Quét lại (${fetchSummaryModal.failedItems.length} mục)`}
                   </button>
                 )}
                 <button
