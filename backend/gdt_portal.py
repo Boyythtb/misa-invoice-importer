@@ -708,18 +708,48 @@ FETCH_3_CASES_JS = r"""
             });
             continue;
           }
+          let lastDiag = '';
           async function openAndWaitModal() {
             viewBtn.click();
             for (let w = 0; w < 40; w++) {
               await sleep(200);
-              const modals = Array.from(document.querySelectorAll('.ant-modal-content'));
+              const modals = Array.from(document.querySelectorAll('.ant-modal-content'))
+                .filter(m => m.offsetParent !== null);
               const found = modals.find(m => {
-                if (m.offsetParent === null) return false;
                 const txt = m.innerText || '';
-                return txt.includes('Tên người bán') || txt.includes('Mã số thuế') || txt.includes('Tên hàng hóa');
+                return (
+                  txt.includes('Tên người bán') ||
+                  txt.includes('Đơn vị bán') ||
+                  txt.includes('Mã số thuế') ||
+                  txt.includes('Tên hàng hóa') ||
+                  (txt.includes('Ký hiệu') && txt.includes('Mẫu số'))
+                );
               });
               if (found) return found;
+
+              // Detect GDT error modal/toast immediately instead of waiting full 8s
+              const errModal = modals.find(m => {
+                const t = (m.innerText || '').toLowerCase();
+                return t.includes('timeout') || t.includes('lỗi') || t.includes('thất bại') || t.includes('hết phiên');
+              });
+              if (errModal) {
+                lastDiag = cleanText(errModal).slice(0, 120);
+                return null;
+              }
+              const errToast = Array.from(document.querySelectorAll('.ant-message-notice, .ant-notification-notice'))
+                .find(n => {
+                  if (n.offsetParent === null) return false;
+                  const t = (n.innerText || '').toLowerCase();
+                  return t.includes('timeout') || t.includes('cassandra') || t.includes('lỗi');
+                });
+              if (errToast && w >= 5) {
+                lastDiag = cleanText(errToast).slice(0, 120);
+                return null;
+              }
             }
+            const visibleToast = Array.from(document.querySelectorAll('.ant-message-notice, .ant-notification-notice'))
+              .find(n => n.offsetParent !== null);
+            if (visibleToast) lastDiag = cleanText(visibleToast).slice(0, 120);
             return null;
           }
 
@@ -728,7 +758,8 @@ FETCH_3_CASES_JS = r"""
             // Close any error modal (including AntD Modal.error() with OK button, not just ×)
             closeAllModals();
             const waitSec = consecutiveTimeouts >= 1 ? 12 : 5;
-            setProgress(`${caseLabel}: ${processedIdx}/${totalLabel} — Cổng Thuế chậm, nghỉ ${waitSec}s rồi thử lại...`);
+            const diagNote = lastDiag ? ` [${lastDiag}]` : '';
+            setProgress(`${caseLabel}: ${processedIdx}/${totalLabel} — Cổng Thuế chậm${diagNote}, nghỉ ${waitSec}s rồi thử lại...`);
             await sleep(waitSec * 1000);
             closeAllModals();
             rows[i].click();
