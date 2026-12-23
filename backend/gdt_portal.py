@@ -842,13 +842,15 @@ FETCH_3_CASES_JS = r"""
             // Close any error modal (including AntD Modal.error() with OK button, not just ×)
             closeAllModals();
             const isRateLimited = /quá nhiều|vượt quá|giới hạn/i.test(lastDiag || '');
-            if (isRateLimited || consecutiveTimeouts >= 2) {
+            if (isRateLimited) {
               // Auto-recover: wait 65s with live countdown so GDT resets rate-limit window, then retry once
-              await sleepWithCountdown(65, (s) => `${caseLabel}: ${processedIdx}/${totalLabel} — Cổng Thuế tạm giới hạn/nghẽn, tự động nghỉ ${s}s rồi lấy tiếp...`);
+              await sleepWithCountdown(65, (s) => `${caseLabel}: ${processedIdx}/${totalLabel} — Cổng Thuế tạm giới hạn, tự động nghỉ ${s}s rồi lấy tiếp...`);
               if (window.__gdtFetchCancel) break;
               closeAllModals();
-              rows[i].click();
-              await sleep(300);
+              clickTarget.dispatchEvent(new MouseEvent('mousedown', evOpts));
+              clickTarget.dispatchEvent(new MouseEvent('mouseup', evOpts));
+              clickTarget.click();
+              await sleep(350);
               modal = await openAndWaitModal();
               if (!modal) {
                 closeAllModals();
@@ -872,12 +874,15 @@ FETCH_3_CASES_JS = r"""
                 break;
               }
             } else {
-              const diagNote = lastDiag ? ` [${lastDiag}]` : '';
-              await sleepWithCountdown(6, (s) => `${caseLabel}: ${processedIdx}/${totalLabel} — Cổng Thuế chậm${diagNote}, nghỉ ${s}s rồi thử lại...`);
+              const diagNote = lastDiag ? ` [${lastDiag.slice(0, 60)}]` : '';
+              const waitSec = consecutiveTimeouts >= 3 ? 15 : 5;
+              await sleepWithCountdown(waitSec, (s) => `${caseLabel}: ${processedIdx}/${totalLabel} — Cổng Thuế chậm${diagNote}, nghỉ ${s}s rồi thử lại...`);
               if (window.__gdtFetchCancel) break;
               closeAllModals();
-              rows[i].click();
-              await sleep(300);
+              clickTarget.dispatchEvent(new MouseEvent('mousedown', evOpts));
+              clickTarget.dispatchEvent(new MouseEvent('mouseup', evOpts));
+              clickTarget.click();
+              await sleep(350);
               modal = await openAndWaitModal();
             }
           }
@@ -1082,9 +1087,8 @@ FETCH_3_CASES_JS = r"""
             await sleep(500);
           }
 
-          const activeSub = getActiveSubPane(purchasePane) || purchasePane;
-          const dateState = await setDateRangeIfPossible(activeSub);
-          const selectedOk = await selectKetQuaKiemTra(c.option, activeSub);
+          const dateState = await setDateRangeIfPossible(purchasePane);
+          const selectedOk = await selectKetQuaKiemTra(c.option, purchasePane);
           setProgress(`Đã chọn "${c.label}" (ok=${selectedOk}, ngày=${dateState.fromVal}→${dateState.toVal}), bấm Tìm kiếm...`);
 
           const searchBtn = findButtonByText('Tìm kiếm', purchasePane);
