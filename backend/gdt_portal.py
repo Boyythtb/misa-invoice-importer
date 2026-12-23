@@ -104,17 +104,18 @@ FETCH_3_CASES_JS = r"""
     }
 
     function findViewInvoiceButton(root = document) {
-      const byTitle = root.querySelector('button[title*="Xem" i], button[aria-label*="Xem" i]');
-      if (byTitle && byTitle.offsetParent !== null) return byTitle;
+      const visible = (el) => el && el.offsetParent !== null;
+      const byTitle = Array.from(root.querySelectorAll('button[title*="Xem" i], button[aria-label*="Xem" i]')).find(visible);
+      if (byTitle) return byTitle;
 
-      const eyeIcon = root.querySelector('span[aria-label="eye"], .anticon-eye');
-      if (eyeIcon) {
+      const eyeIcons = Array.from(root.querySelectorAll('span[aria-label="eye"], .anticon-eye'));
+      for (const eyeIcon of eyeIcons) {
         const btn = eyeIcon.closest('button');
-        if (btn && btn.offsetParent !== null) return btn;
+        if (visible(btn)) return btn;
       }
 
       const tb = getVisibleToolbarButtons(root);
-      if (tb && tb.viewBtn) return tb.viewBtn;
+      if (tb && visible(tb.viewBtn)) return tb.viewBtn;
       return null;
     }
 
@@ -184,12 +185,22 @@ FETCH_3_CASES_JS = r"""
 
         // Ensure any previous calendar popup is closed before opening this one
         document.body.click();
-        await sleep(100);
+        await sleep(120);
 
         const wrapper = inputEl.closest('.ant-picker, .ant-calendar-picker') || inputEl;
         inputEl.click();
-        if (wrapper !== inputEl) wrapper.click();
         await sleep(250);
+        const hasOpenCal = () => {
+          const v3 = Array.from(document.querySelectorAll('.ant-calendar-picker-container'))
+            .some(el => el.offsetParent !== null && !el.classList.contains('ant-calendar-picker-container-hidden'));
+          const v4 = Array.from(document.querySelectorAll('.ant-picker-dropdown'))
+            .some(el => el.offsetParent !== null && !el.classList.contains('ant-picker-dropdown-hidden'));
+          return v3 || v4;
+        };
+        if (!hasOpenCal() && wrapper !== inputEl) {
+          wrapper.click();
+          await sleep(250);
+        }
 
         // Case 1: Ant Design v3 (.ant-calendar-picker-container)
         const v3Popups = Array.from(document.querySelectorAll('.ant-calendar-picker-container'))
@@ -739,12 +750,18 @@ FETCH_3_CASES_JS = r"""
             sellerName: sellerNameHint
           };
 
+          // Ensure no lingering modal blocks row click
+          closeAllModals();
           rows[i].scrollIntoView({ block: 'center' });
           let viewBtn = null;
-          for (let selTry = 0; selTry < 4; selTry++) {
-            rows[i].click();
-            await sleep(400);
-            viewBtn = findViewInvoiceButton(purchasePane);
+          const clickTarget = rows[i].querySelector('td:nth-child(2)') || rows[i].querySelector('td') || rows[i];
+          const evOpts = { bubbles: true, cancelable: true, view: window, button: 0 };
+          for (let selTry = 0; selTry < 5; selTry++) {
+            clickTarget.dispatchEvent(new MouseEvent('mousedown', evOpts));
+            clickTarget.dispatchEvent(new MouseEvent('mouseup', evOpts));
+            clickTarget.click();
+            await sleep(450);
+            viewBtn = findViewInvoiceButton(subPane) || findViewInvoiceButton(purchasePane);
             if (viewBtn && !viewBtn.disabled) break;
           }
           setProgress(`${caseLabel}: ${processedIdx}/${totalLabel} (Đã lấy: ${caseSuccess}, Lỗi/Bỏ qua: ${caseSkipped})`);
@@ -768,7 +785,7 @@ FETCH_3_CASES_JS = r"""
           let lastDiag = '';
           async function openAndWaitModal() {
             viewBtn.click();
-            for (let w = 0; w < 40; w++) {
+            for (let w = 0; w < 50; w++) {
               if (window.__gdtFetchCancel) return null;
               await sleep(200);
               const modals = Array.from(document.querySelectorAll('.ant-modal-content'))
@@ -911,12 +928,12 @@ FETCH_3_CASES_JS = r"""
 
           // Always close any visible modal/confirm dialog so it never blocks the next row
           closeAllModals();
-          // Preventive breather: pause 35s after every 25 modal opens so GDT never hits "tra cứu quá nhiều lần"
-          if (!window.__gdtFetchCancel && !window.__gdtRateLimited && window.__gdtModalOpensCount % 25 === 0) {
-            await sleepWithCountdown(35, (s) => `${caseLabel}: Đã mở ${window.__gdtModalOpensCount} HĐ — tự nghỉ ${s}s tránh Cổng Thuế chặn...`);
+          // Preventive breather: pause 30s after every 20 modal opens so GDT never hits "tra cứu quá nhiều lần"
+          if (!window.__gdtFetchCancel && !window.__gdtRateLimited && window.__gdtModalOpensCount % 20 === 0) {
+            await sleepWithCountdown(30, (s) => `${caseLabel}: Đã mở ${window.__gdtModalOpensCount} HĐ — tự nghỉ ${s}s tránh Cổng Thuế chặn...`);
           } else {
-            // Polite delay (~1.2s) so normal runs stay fast while avoiding bursts
-            await sleep(1200);
+            // Polite delay (~1.5s) so normal runs stay stable while avoiding bursts
+            await sleep(1500);
           }
         }
 
@@ -1065,8 +1082,9 @@ FETCH_3_CASES_JS = r"""
             await sleep(500);
           }
 
-          const dateState = await setDateRangeIfPossible(purchasePane);
-          const selectedOk = await selectKetQuaKiemTra(c.option, purchasePane);
+          const activeSub = getActiveSubPane(purchasePane) || purchasePane;
+          const dateState = await setDateRangeIfPossible(activeSub);
+          const selectedOk = await selectKetQuaKiemTra(c.option, activeSub);
           setProgress(`Đã chọn "${c.label}" (ok=${selectedOk}, ngày=${dateState.fromVal}→${dateState.toVal}), bấm Tìm kiếm...`);
 
           const searchBtn = findButtonByText('Tìm kiếm', purchasePane);
