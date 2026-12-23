@@ -54,6 +54,15 @@ export interface ParseError {
   error: string
 }
 
+export interface GdtStatsSummary {
+  totalChecked: number
+  replacedCount: number
+  bankCount: number
+  bankPreTax: number
+  bankVat: number
+  bankPayment: number
+}
+
 export interface FailedGdtItem {
   caseLabel: string
   tab: string
@@ -159,6 +168,7 @@ declare global {
           caseStats?: { label: string; count: number }[]
           errors?: { label: string; error: string }[]
           failedItems?: FailedGdtItem[]
+          statsSummary?: GdtStatsSummary
           error?: string
         }>
         retry_failed_gdt_invoices: (failedItems: FailedGdtItem[]) => Promise<{
@@ -169,6 +179,7 @@ declare global {
           caseStats?: { label: string; count: number }[]
           errors?: { label: string; error: string }[]
           failedItems?: FailedGdtItem[]
+          statsSummary?: GdtStatsSummary
           error?: string
         }>
         get_saved_credentials: () => Promise<{

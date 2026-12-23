@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -27,6 +28,35 @@ from backend.mapping_store import MappingStore
 from backend.misa_portal import MISA_ACCOUNTING_PURCHASE_URL, build_misa_autofill_js
 from backend.updater import APP_VERSION, check_for_update, download_and_apply_update
 from backend.xml_parser import parse_xml_invoice
+
+
+def _send_windows_notification(title: str, message: str) -> None:
+    """Show a Windows desktop balloon notification + chime when GDT scan finishes."""
+    try:
+        safe_title = (title or "MISA Invoice Importer").replace("'", "''")
+        safe_msg = (message or "").replace("'", "''")
+        ps_script = (
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "Add-Type -AssemblyName System.Drawing; "
+            "[System.Media.SystemSounds]::Asterisk.Play(); "
+            "$n = New-Object System.Windows.Forms.NotifyIcon; "
+            "$n.Icon = [System.Drawing.SystemIcons]::Information; "
+            "$n.BalloonTipIcon = 'Info'; "
+            f"$n.BalloonTipTitle = '{safe_title}'; "
+            f"$n.BalloonTipText = '{safe_msg}'; "
+            "$n.Visible = $true; "
+            "$n.ShowBalloonTip(7000); "
+            "Start-Sleep -Seconds 8; "
+            "$n.Dispose()"
+        )
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        subprocess.Popen(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
+            creationflags=creation_flags,
+            close_fds=True,
+        )
+    except Exception:
+        pass
 
 
 def _resource_path(relative: str) -> Path:
@@ -204,6 +234,14 @@ class DesktopApi:
         }
         all_errors: list[dict[str, Any]] = []
         all_failed_items: list[dict[str, Any]] = []
+        agg_summary: dict[str, Any] = {
+            "totalChecked": 0,
+            "replacedCount": 0,
+            "bankCount": 0,
+            "bankPreTax": 0.0,
+            "bankVat": 0.0,
+            "bankPayment": 0.0,
+        }
         mode_tag = "[Quét lại lỗi] " if retry_by_chunk is not None else ""
 
         for idx, (c_from, c_to) in enumerate(chunks, start=1):
@@ -287,6 +325,13 @@ class DesktopApi:
                 all_errors.append(err)
             for fi in data.get("failedItems", []):
                 all_failed_items.append(fi)
+            chunk_sum = data.get("statsSummary") or {}
+            agg_summary["totalChecked"] += int(chunk_sum.get("totalChecked") or 0)
+            agg_summary["replacedCount"] += int(chunk_sum.get("replacedCount") or 0)
+            agg_summary["bankCount"] += int(chunk_sum.get("bankCount") or 0)
+            agg_summary["bankPreTax"] += float(chunk_sum.get("bankPreTax") or 0)
+            agg_summary["bankVat"] += float(chunk_sum.get("bankVat") or 0)
+            agg_summary["bankPayment"] += float(chunk_sum.get("bankPayment") or 0)
 
             if self._gdt_cancel_requested:
                 cancelled = True
@@ -310,6 +355,17 @@ class DesktopApi:
             except Exception:
                 pass
 
+        if retry_by_chunk is None:
+            _send_windows_notification(
+                "MISA Invoice Importer — Quét xong Cổng Thuế",
+                f"Đã kiểm tra {agg_summary['totalChecked']} HĐ: lấy {len(all_invoices)} HĐ hàng hóa/DV, tách {agg_summary['bankCount']} HĐ ngân hàng, bỏ qua {agg_summary['replacedCount']} HĐ bị thay thế/hủy.",
+            )
+        else:
+            _send_windows_notification(
+                "MISA Invoice Importer — Quét lại hoàn tất",
+                f"Đã lấy thêm {len(all_invoices)} hóa đơn (còn lỗi: {len(all_failed_items)}).",
+            )
+
         return {
             "ok": True,
             "cancelled": cancelled,
@@ -317,6 +373,7 @@ class DesktopApi:
             "caseStats": [{"label": k, "count": v} for k, v in agg_stats.items()],
             "errors": all_errors,
             "failedItems": all_failed_items,
+            "statsSummary": agg_summary,
         }
 
     def fetch_gdt_invoices(self, from_date: str, to_date: str) -> dict[str, Any]:

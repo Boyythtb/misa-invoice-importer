@@ -19,7 +19,7 @@ import {
   UploadCloud,
   X,
 } from 'lucide-react'
-import type { FailedGdtItem, InvoiceItem, ParseError, ParsedInvoice } from './types'
+import type { FailedGdtItem, GdtStatsSummary, InvoiceItem, ParseError, ParsedInvoice } from './types'
 
 const PURCHASE_TYPES = [
   'Mua hàng trong nước không qua kho',
@@ -101,10 +101,12 @@ export default function App() {
     warehouseItems: number
     expenseItems: number
     totalPreTax: number
+    totalVat: number
     totalPayment: number
     caseStats: { label: string; count: number }[]
     errorCount: number
     failedItems: FailedGdtItem[]
+    statsSummary: GdtStatsSummary
   } | null>(null)
   const [gdtUser, setGdtUser] = useState('')
   const [gdtPass, setGdtPass] = useState('')
@@ -320,7 +322,16 @@ export default function App() {
         0
       )
       const totalPreTax = list.reduce((s, inv) => s + (inv.total_before_tax || 0), 0)
+      const totalVat = list.reduce((s, inv) => s + (inv.total_vat || 0), 0)
       const totalPayment = list.reduce((s, inv) => s + (inv.total_payment || 0), 0)
+      const defaultSum: GdtStatsSummary = {
+        totalChecked: list.length,
+        replacedCount: 0,
+        bankCount: 0,
+        bankPreTax: 0,
+        bankVat: 0,
+        bankPayment: 0,
+      }
 
       setFetchSummaryModal({
         cancelled: Boolean(res.cancelled),
@@ -331,10 +342,12 @@ export default function App() {
         warehouseItems,
         expenseItems: totalItems - warehouseItems,
         totalPreTax,
+        totalVat,
         totalPayment,
         caseStats: res.caseStats || [],
         errorCount: res.errors?.length || 0,
         failedItems: res.failedItems || [],
+        statsSummary: res.statsSummary || defaultSum,
       })
       if (list.length > 0) {
         setViewMode('items')
@@ -397,6 +410,7 @@ export default function App() {
       const recItems = recovered.reduce((s, inv) => s + inv.items.length, 0)
       const recWh = recovered.reduce((s, inv) => s + inv.items.filter((it) => it.is_warehouse).length, 0)
       const recPreTax = recovered.reduce((s, inv) => s + (inv.total_before_tax || 0), 0)
+      const recVat = recovered.reduce((s, inv) => s + (inv.total_vat || 0), 0)
       const recPayment = recovered.reduce((s, inv) => s + (inv.total_payment || 0), 0)
 
       setFetchSummaryModal({
@@ -408,10 +422,19 @@ export default function App() {
         warehouseItems: (prevSummary?.warehouseItems || 0) + recWh,
         expenseItems: (prevSummary?.expenseItems || 0) + (recItems - recWh),
         totalPreTax: (prevSummary?.totalPreTax || 0) + recPreTax,
+        totalVat: (prevSummary?.totalVat || 0) + recVat,
         totalPayment: (prevSummary?.totalPayment || 0) + recPayment,
         caseStats: Array.from(mergedStatsMap.entries()).map(([label, count]) => ({ label, count })),
         errorCount: res.errors?.length || 0,
         failedItems: res.failedItems || [],
+        statsSummary: prevSummary?.statsSummary || {
+          totalChecked: (prevSummary?.totalInvoices || 0) + recovered.length,
+          replacedCount: 0,
+          bankCount: 0,
+          bankPreTax: 0,
+          bankVat: 0,
+          bankPayment: 0,
+        },
       })
       showToast(
         recovered.length > 0 ? 'success' : 'info',
@@ -1920,43 +1943,80 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-3">
-                  <div className="text-[11px] font-medium text-slate-500">
-                    Tổng hóa đơn đã xuất ra app
+              {/* Đối chiếu số lượng đã kiểm tra */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div className="mb-2 flex items-center justify-between text-xs">
+                  <span className="font-bold text-slate-700">Đối chiếu số lượng hóa đơn đã kiểm tra</span>
+                  <span className="rounded-full bg-slate-200 px-2.5 py-0.5 font-bold text-slate-800">
+                    Tổng check: {fetchSummaryModal.statsSummary.totalChecked} HĐ
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                  <div className="rounded-lg border border-blue-100 bg-white p-2">
+                    <div className="text-[11px] text-slate-500">HĐ Hàng hóa/DV</div>
+                    <div className="text-sm font-bold text-blue-700">{fetchSummaryModal.totalInvoices}</div>
                   </div>
-                  <div className="mt-0.5 text-lg font-bold tabular-nums text-blue-800">
-                    {fetchSummaryModal.totalInvoices} HĐ{' '}
-                    <span className="text-xs font-semibold text-blue-600">
-                      ({fetchSummaryModal.totalItems} dòng)
-                    </span>
+                  <div className="rounded-lg border border-teal-100 bg-white p-2">
+                    <div className="text-[11px] text-slate-500">HĐ Ngân hàng</div>
+                    <div className="text-sm font-bold text-teal-700">{fetchSummaryModal.statsSummary.bankCount}</div>
+                  </div>
+                  <div className="rounded-lg border border-amber-100 bg-white p-2">
+                    <div className="text-[11px] text-slate-500">Bị thay thế/hủy</div>
+                    <div className="text-sm font-bold text-amber-700">{fetchSummaryModal.statsSummary.replacedCount}</div>
                   </div>
                 </div>
-                <div className="rounded-xl border border-emerald-100 bg-emerald-50/60 p-3">
-                  <div className="text-[11px] font-medium text-slate-500">
-                    Tự động phân loại
-                  </div>
-                  <div className="mt-0.5 text-xs font-semibold text-emerald-800">
-                    <span className="text-sm font-bold">{fetchSummaryModal.warehouseItems}</span> nhập
-                    kho •{' '}
-                    <span className="text-sm font-bold text-slate-700">
-                      {fetchSummaryModal.expenseItems}
-                    </span>{' '}
-                    chi phí
-                  </div>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <div className="text-[11px] font-medium text-slate-500">Tổng tiền chưa thuế</div>
-                  <div className="mt-0.5 text-sm font-bold tabular-nums text-slate-900">
-                    {formatVND(fetchSummaryModal.totalPreTax)} đ
-                  </div>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <div className="text-[11px] font-medium text-slate-500">Tổng tiền thanh toán</div>
-                  <div className="mt-0.5 text-sm font-bold tabular-nums text-emerald-700">
-                    {formatVND(fetchSummaryModal.totalPayment)} đ
-                  </div>
-                </div>
+              </div>
+
+              {/* Bảng tách dòng tiền: Tổng mua vào vs Ngân hàng vs Hàng hóa/DV */}
+              <div className="overflow-hidden rounded-xl border border-slate-200">
+                <table className="w-full border-collapse text-xs">
+                  <thead className="bg-slate-100 text-slate-600">
+                    <tr>
+                      <th className="px-3 py-2 text-left font-semibold">Phân loại dòng tiền</th>
+                      <th className="px-2.5 py-2 text-right font-semibold">Chưa thuế</th>
+                      <th className="px-2.5 py-2 text-right font-semibold">Thuế GTGT</th>
+                      <th className="px-3 py-2 text-right font-semibold">Tổng TT</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    <tr className="bg-slate-50/70 font-semibold text-slate-800">
+                      <td className="px-3 py-2">Tổng mua vào (HH + NH)</td>
+                      <td className="px-2.5 py-2 text-right tabular-nums">
+                        {formatVND(fetchSummaryModal.totalPreTax + fetchSummaryModal.statsSummary.bankPreTax)}
+                      </td>
+                      <td className="px-2.5 py-2 text-right tabular-nums">
+                        {formatVND(fetchSummaryModal.totalVat + fetchSummaryModal.statsSummary.bankVat)}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums">
+                        {formatVND(fetchSummaryModal.totalPayment + fetchSummaryModal.statsSummary.bankPayment)}
+                      </td>
+                    </tr>
+                    <tr className="text-teal-800">
+                      <td className="px-3 py-2">Trừ: Ngân hàng (ko nhập)</td>
+                      <td className="px-2.5 py-2 text-right tabular-nums">
+                        {formatVND(fetchSummaryModal.statsSummary.bankPreTax)}
+                      </td>
+                      <td className="px-2.5 py-2 text-right tabular-nums">
+                        {formatVND(fetchSummaryModal.statsSummary.bankVat)}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums">
+                        {formatVND(fetchSummaryModal.statsSummary.bankPayment)}
+                      </td>
+                    </tr>
+                    <tr className="bg-blue-50/50 font-bold text-blue-900">
+                      <td className="px-3 py-2">Còn lại: HH & DV (vào MISA)</td>
+                      <td className="px-2.5 py-2 text-right tabular-nums">
+                        {formatVND(fetchSummaryModal.totalPreTax)}
+                      </td>
+                      <td className="px-2.5 py-2 text-right tabular-nums">
+                        {formatVND(fetchSummaryModal.totalVat)}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums text-emerald-700">
+                        {formatVND(fetchSummaryModal.totalPayment)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
 
               {fetchSummaryModal.errorCount > 0 && (
