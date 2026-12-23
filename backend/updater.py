@@ -1,0 +1,128 @@
+"""GitHub Releases auto-updater for MISA Invoice Importer."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+
+APP_VERSION = "1.0.0"
+GITHUB_REPO = "Boyythtb/misa-invoice-importer"
+EXE_ASSET_NAME = "MISA_Invoice_Importer.exe"
+
+
+def _parse_version(ver: str) -> tuple[int, ...]:
+    cleaned = (ver or "").strip().lstrip("vV")
+    parts: list[int] = []
+    for p in cleaned.split("."):
+        digits = "".join(ch for ch in p if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+    return tuple(parts) or (0,)
+
+
+def check_for_update(timeout_sec: int = 6) -> dict[str, Any]:
+    """Query GitHub latest release and compare with APP_VERSION."""
+    url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": f"MISA-Invoice-Importer/{APP_VERSION}",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception as exc:
+        return {
+            "ok": False,
+            "has_update": False,
+            "current_version": APP_VERSION,
+            "error": f"Không kiểm tra được cập nhật: {exc}",
+        }
+
+    tag = str(data.get("tag_name") or "").strip()
+    latest_ver = tag.lstrip("vV") or APP_VERSION
+    has_update = _parse_version(latest_ver) > _parse_version(APP_VERSION)
+
+    download_url = ""
+    size_bytes = 0
+    for asset in data.get("assets") or []:
+        if asset.get("name") == EXE_ASSET_NAME:
+            download_url = str(asset.get("browser_download_url") or "")
+            size_bytes = int(asset.get("size") or 0)
+            break
+
+    return {
+        "ok": True,
+        "has_update": bool(has_update and download_url),
+        "current_version": APP_VERSION,
+        "latest_version": latest_ver,
+        "download_url": download_url,
+        "release_notes": str(data.get("body") or "").strip(),
+        "size_mb": round(size_bytes / (1024 * 1024), 1) if size_bytes else 0,
+    }
+
+
+def download_and_apply_update(download_url: str) -> dict[str, Any]:
+    """Download new .exe from download_url and schedule self-replace + restart."""
+    if not getattr(sys, "frozen", False):
+        return {
+            "ok": False,
+            "error": "Tính năng tự cập nhật chỉ chạy trên bản đóng gói (.exe).",
+        }
+    if not download_url or not download_url.startswith("https://"):
+        return {"ok": False, "error": "Link tải bản cập nhật không hợp lệ."}
+
+    current_exe = Path(sys.executable).resolve()
+    new_exe = current_exe.with_name(f"{current_exe.name}.new")
+
+    req = urllib.request.Request(
+        download_url,
+        headers={"User-Agent": f"MISA-Invoice-Importer/{APP_VERSION}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp, new_exe.open("wb") as out_f:
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                out_f.write(chunk)
+    except Exception as exc:
+        if new_exe.exists():
+            new_exe.unlink(missing_ok=True)
+        return {"ok": False, "error": f"Lỗi khi tải bản mới: {exc}"}
+
+    if not new_exe.exists() or new_exe.stat().st_size < 5 * 1024 * 1024:
+        if new_exe.exists():
+            new_exe.unlink(missing_ok=True)
+        return {"ok": False, "error": "File tải về bị lỗi hoặc không đầy đủ."}
+
+    bat_path = Path(tempfile.gettempdir()) / "misa_invoice_updater.bat"
+    bat_content = f"""@echo off
+chcp 65001 >nul
+timeout /t 2 /nobreak >nul
+:retry
+move /y "{new_exe}" "{current_exe}" >nul 2>&1
+if errorlevel 1 (
+  timeout /t 1 /nobreak >nul
+  goto retry
+)
+start "" "{current_exe}"
+del "%~f0"
+"""
+    bat_path.write_text(bat_content, encoding="utf-8")
+
+    creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+    subprocess.Popen(
+        ["cmd.exe", "/c", str(bat_path)],
+        creationflags=creation_flags,
+        close_fds=True,
+    )
+    return {"ok": True}

@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<HDon>
+  <DLHDon>
+    <TTChung>
+      <PBan>2.0.1</PBan>
+      <THDon>Hóa đơn giá trị gia tăng</THDon>
+      <KHMSHDon>1</KHMSHDon>
+      <KHHDon>C26TAA</KHHDon>
+      <SHDon>0000125</SHDon>
+      <NLap>2026-12-18</NLap>
+      <DVTTe>VND</DVTTe>
+      <TGia>1</TGia>
+      <HTTToan>TM/CK</HTTToan>
+    </TTChung>
+    <NDHDon>
+      <NBan>
+        <Ten>CÔNG TY TNHH GIẢI PHÁP CÔNG NGHỆ SAO VIỆT</Ten>
+        <MST>0108123456</MST>
+        <DChi>Tầng 5, Tòa nhà TTC, Duy Tân, Cầu Giấy, Hà Nội</DChi>
+      </NBan>
+      <NMua>
+        <Ten>CÔNG TY CỔ PHẦN THƯƠNG MẠI MINH ANH</Ten>
+        <MST>0109876543</MST>
+        <DChi>Số 18 Nguyễn Chí Thanh, Đống Đa, Hà Nội</DChi>
+      </NMua>
+      <DSHHDVu>
+        <HHDVu>
+          <STT>1</STT>
+          <TChat>1</TChat>
+          <MHHDVu>DV-CLOUD</MHHDVu>
+          <Ten>Dịch vụ thuê máy chủ Cloud Server tháng 12/2026</Ten>
+          <DVT>Tháng</DVT>
+          <SLuong>1</SLuong>
+          <DGia>3500000</DGia>
+          <ThTien>3500000</ThTien>
+          <TSuat>8%</TSuat>
+        </HHDVu>
+        <HHDVu>
+          <STT>2</STT>
+          <TChat>1</TChat>
+          <MHHDVu>DV-SSL</MHHDVu>
+          <Ten>Gia hạn chứng chỉ bảo mật SSL Wildcard 1 năm</Ten>
+          <DVT>Gói</DVT>
+          <SLuong>1</SLuong>
+          <DGia>1800000</DGia>
+          <ThTien>1800000</ThTien>
+          <TSuat>8%</TSuat>
+        </HHDVu>
+      </DSHHDVu>
+      <TToan>
+        <TgTCThue>5300000</TgTCThue>
+        <TgTThue>424000</TgTThue>
+        <TgTTTBSo>5724000</TgTTTBSo>
+      </TToan>
+    </NDHDon>
+  </DLHDon>
+</HDon>

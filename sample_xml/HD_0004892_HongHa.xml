@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<HDon>
+  <DLHDon>
+    <TTChung>
+      <PBan>2.0.1</PBan>
+      <THDon>Hóa đơn giá trị gia tăng</THDon>
+      <KHMSHDon>1</KHMSHDon>
+      <KHHDon>K26MKT</KHHDon>
+      <SHDon>0004892</SHDon>
+      <NLap>2026-12-20</NLap>
+      <DVTTe>VND</DVTTe>
+      <TGia>1</TGia>
+      <HTTToan>Chuyển khoản</HTTToan>
+    </TTChung>
+    <NDHDon>
+      <NBan>
+        <Ten>CÔNG TY CỔ PHẦN VĂN PHÒNG PHẨM HỒNG HÀ</Ten>
+        <MST>0100100216</MST>
+        <DChi>25 Lý Thường Kiệt, Hoàn Kiếm, Hà Nội</DChi>
+      </NBan>
+      <NMua>
+        <Ten>CÔNG TY CỔ PHẦN THƯƠNG MẠI MINH ANH</Ten>
+        <MST>0109876543</MST>
+        <DChi>Số 18 Nguyễn Chí Thanh, Đống Đa, Hà Nội</DChi>
+      </NMua>
+      <DSHHDVu>
+        <HHDVu>
+          <STT>1</STT>
+          <TChat>1</TChat>
+          <MHHDVu>GIAY-A4</MHHDVu>
+          <Ten>Giấy in A4 Double A 80gsm (Thùng 5 ram)</Ten>
+          <DVT>Thùng</DVT>
+          <SLuong>10</SLuong>
+          <DGia>385000</DGia>
+          <ThTien>3850000</ThTien>
+          <TSuat>10%</TSuat>
+        </HHDVu>
+        <HHDVu>
+          <STT>2</STT>
+          <TChat>1</TChat>
+          <MHHDVu>BUT-BI</MHHDVu>
+          <Ten>Bút bi Thiên Long TL-027 xanh (Hộp 20 cây)</Ten>
+          <DVT>Hộp</DVT>
+          <SLuong>5</SLuong>
+          <DGia>72000</DGia>
+          <ThTien>360000</ThTien>
+          <TSuat>10%</TSuat>
+        </HHDVu>
+      </DSHHDVu>
+      <TToan>
+        <TgTCThue>4210000</TgTCThue>
+        <TgTThue>421000</TgTThue>
+        <TgTTTBSo>4631000</TgTTTBSo>
+      </TToan>
+    </NDHDon>
+  </DLHDon>
+</HDon>
