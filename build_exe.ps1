@@ -14,6 +14,7 @@ pyinstaller `
   --windowed `
   --name "MISA_Invoice_Importer" `
   --add-data "frontend/dist;frontend/dist" `
+  --collect-data certifi `
   --exclude-module torch `
   --exclude-module torchvision `
   --exclude-module torchaudio `

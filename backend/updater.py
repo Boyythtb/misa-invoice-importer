@@ -4,12 +4,42 @@ from __future__ import annotations
 
 import json
 import os
+import ssl
 import subprocess
 import sys
 import tempfile
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+
+def _build_ssl_context() -> ssl.SSLContext:
+    """Create an SSLContext that works reliably inside PyInstaller on Windows."""
+    ctx = ssl.create_default_context()
+    try:
+        import certifi  # type: ignore
+
+        ca_path = certifi.where()
+        if ca_path and os.path.exists(ca_path):
+            ctx.load_verify_locations(cafile=ca_path)
+    except Exception:
+        pass
+
+    if os.name == "nt" and hasattr(ssl, "enum_certificates"):
+        pem_chunks: list[str] = []
+        for store_name in ("ROOT", "CA"):
+            try:
+                for cert_bytes, encoding, _trust in ssl.enum_certificates(store_name):
+                    if encoding == "x509_asn":
+                        pem_chunks.append(ssl.DER_cert_to_PEM_cert(cert_bytes))
+            except Exception:
+                pass
+        if pem_chunks:
+            try:
+                ctx.load_verify_locations(cadata="\n".join(pem_chunks))
+            except Exception:
+                pass
+    return ctx
 
 
 APP_VERSION = "1.0.0"
@@ -37,7 +67,7 @@ def check_for_update(timeout_sec: int = 6) -> dict[str, Any]:
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+        with urllib.request.urlopen(req, timeout=timeout_sec, context=_build_ssl_context()) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except Exception as exc:
         return {
@@ -88,7 +118,7 @@ def download_and_apply_update(download_url: str) -> dict[str, Any]:
         headers={"User-Agent": f"MISA-Invoice-Importer/{APP_VERSION}"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=120) as resp, new_exe.open("wb") as out_f:
+        with urllib.request.urlopen(req, timeout=120, context=_build_ssl_context()) as resp, new_exe.open("wb") as out_f:
             while True:
                 chunk = resp.read(65536)
                 if not chunk:
