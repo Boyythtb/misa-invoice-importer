@@ -663,7 +663,7 @@ def main() -> None:
     entry_url = dev_url if dev_url else str(dist_index)
 
     window = webview.create_window(
-        title="MISA Invoice Importer — Thuế TCT → Chọn Nhập Kho → MISA AMIS",
+        title="MISA Invoice Importer — Thuế TCT → MISA AMIS | TBOYSTUDIO - Nguyễn Đức Thuận",
         url=entry_url,
         js_api=api,
         width=1380,

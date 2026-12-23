@@ -963,8 +963,11 @@ export default function App() {
               >
                 {updateInfo?.has_update
                   ? `Có bản mới v${updateInfo.latest_version}!`
-                  : `v${updateInfo?.current_version || '1.0.0'}`}
+                  : `v${updateInfo?.current_version || '1.0.5'}`}
               </button>
+              <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[10px] font-bold tracking-wide text-blue-800">
+                TBOYSTUDIO - Nguyễn Đức Thuận
+              </span>
             </div>
             <p className="text-xs text-slate-500">
               Bước 1: Lấy HĐ từ Cổng Thuế / XML → Bước 2: Chọn Nhập kho hay Không → Bước 3: Xuất
@@ -2366,7 +2369,10 @@ export default function App() {
                 <code>Mua hang trong nuoc</code>.
               </li>
             </ol>
-            <div className="mt-5 flex justify-end">
+            <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-3">
+              <span className="text-xs font-semibold text-slate-500">
+                Phát triển bởi: <strong className="text-blue-700">TBOYSTUDIO - Nguyễn Đức Thuận</strong>
+              </span>
               <button
                 onClick={() => setShowGuide(false)}
                 className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800"
