@@ -182,15 +182,22 @@ export default function App() {
 
   useEffect(() => {
     if (!waitingGdtLogin) return
+    let sawWindowOpen = false
+    let closedTicks = 0
     const timer = setInterval(async () => {
       const api = window.pywebview?.api
       if (!api) return
       try {
         const status = await api.check_gdt_logged_in()
         if (!status.window_open) {
-          setWaitingGdtLogin(false)
+          closedTicks += 1
+          if (sawWindowOpen || closedTicks >= 6) {
+            setWaitingGdtLogin(false)
+          }
           return
         }
+        sawWindowOpen = true
+        closedTicks = 0
         if (status.logged_in && !autoFetchedRef.current) {
           autoFetchedRef.current = true
           setWaitingGdtLogin(false)
@@ -240,6 +247,7 @@ export default function App() {
       return
     }
     const hasExistingGdt = invoices.some((i) => i.source_case && i.source_case !== 'XML')
+    await api.open_gdt_portal()
     if (hasExistingGdt) {
       autoFetchedRef.current = true
       setWaitingGdtLogin(false)
@@ -247,7 +255,6 @@ export default function App() {
       autoFetchedRef.current = false
       setWaitingGdtLogin(true)
     }
-    await api.open_gdt_portal()
     showToast(
       'info',
       'Đã mở Cổng Thuế TCT. Sau khi bạn nhập Captcha và đăng nhập xong, app sẽ TỰ ĐỘNG lấy toàn bộ hóa đơn trong tháng.'
@@ -446,9 +453,9 @@ export default function App() {
         if (!loginStatus.window_open || !loginStatus.logged_in) {
           pendingResumeRef.current = { items: itemsToRetry, summary: prevSummary }
           autoFetchedRef.current = false
-          setWaitingGdtLogin(true)
           setFetchSummaryModal(null)
           await api.open_gdt_portal()
+          setWaitingGdtLogin(true)
           showToast(
             'info',
             'Đã mở cửa sổ Cổng Thuế mới — hãy nhập Captcha & Đăng nhập lại, app sẽ TỰ ĐỘNG chạy tiếp từ hóa đơn bị dừng!'
@@ -524,6 +531,10 @@ export default function App() {
         bankVat: 0,
         bankPayment: 0,
       }
+      const mergedCheckedByCase: Record<string, number> = { ...(baseSum.checkedByCase || {}) }
+      for (const [ck, cv] of Object.entries(res.statsSummary?.checkedByCase || {})) {
+        mergedCheckedByCase[ck] = (mergedCheckedByCase[ck] || 0) + Number(cv || 0)
+      }
       const nextSum: GdtStatsSummary = {
         totalChecked: baseSum.totalChecked,
         replacedCount: baseSum.replacedCount + addedReplaced,
@@ -531,6 +542,9 @@ export default function App() {
         bankPreTax: baseSum.bankPreTax + addedBankPre,
         bankVat: baseSum.bankVat + addedBankVat,
         bankPayment: baseSum.bankPayment + addedBankPay,
+        checkedByCase: mergedCheckedByCase,
+        portalExpectedTotal: baseSum.portalExpectedTotal,
+        portalExpectedByCase: baseSum.portalExpectedByCase,
       }
       setGdtSummary(nextSum)
 
@@ -996,7 +1010,7 @@ export default function App() {
                 >
                   {updateInfo?.has_update
                     ? `Mới v${updateInfo.latest_version}!`
-                    : `v${updateInfo?.current_version || '1.1.0'}`}
+                    : `v${updateInfo?.current_version || '1.1.1'}`}
                 </button>
                 <span className="text-[10px] font-medium text-slate-400">TCT → AMIS</span>
               </div>
@@ -2557,7 +2571,7 @@ export default function App() {
 
       {fetchSummaryModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]">
-          <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+          <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl">
             <div
               className={`flex items-center justify-between px-6 py-4 ${
                 fetchSummaryModal.cancelled
