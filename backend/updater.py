@@ -42,7 +42,7 @@ def _build_ssl_context() -> ssl.SSLContext:
     return ctx
 
 
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.1.3"
 GITHUB_REPO = "Boyythtb/misa-invoice-importer"
 EXE_ASSET_NAME = "MISA_Invoice_Importer.exe"
 

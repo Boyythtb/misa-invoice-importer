@@ -7,6 +7,8 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from backend.default_item_catalog import DEFAULT_ITEM_CATALOG
+
 
 def _default_db_path() -> Path:
     appdata = os.environ.get("APPDATA")
@@ -58,6 +60,23 @@ class MappingStore:
                 )
                 """
             )
+            self._seed_default_items(conn)
+
+    def _seed_default_items(self, conn: sqlite3.Connection) -> None:
+        """Seed bundled default item catalog without overwriting user customizations."""
+        rows = [
+            (" ".join(name.split()).lower(), code.strip(), acc.strip(), wh.strip())
+            for name, code, acc, wh in DEFAULT_ITEM_CATALOG
+            if name.strip() and code.strip()
+        ]
+        conn.executemany(
+            """
+            INSERT OR IGNORE INTO item_mappings (
+                item_name_key, item_code, debit_account, warehouse_code, updated_at
+            ) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+            """,
+            rows,
+        )
 
     def get_supplier(self, tax_code: str) -> dict[str, Any] | None:
         if not tax_code:
@@ -113,11 +132,14 @@ class MappingStore:
         if self._item_cache is None:
             with self._connect() as conn:
                 rows = conn.execute("SELECT * FROM item_mappings").fetchall()
-                self._item_cache = {(r["item_name_key"] or "").strip(): dict(r) for r in rows}
+                self._item_cache = {
+                    " ".join((r["item_name_key"] or "").split()).lower(): dict(r)
+                    for r in rows
+                }
         return self._item_cache
 
     def get_item(self, item_name: str) -> dict[str, Any] | None:
-        key = (item_name or "").strip().lower()
+        key = " ".join((item_name or "").split()).lower()
         if not key:
             return None
         cache = self._load_item_cache()
@@ -265,7 +287,7 @@ class MappingStore:
                     item["item_code"] = saved_item["item_code"]
                 if saved_item["debit_account"]:
                     item["debit_account"] = saved_item["debit_account"]
-                    if saved_item["debit_account"] == "152":
+                    if saved_item["debit_account"].startswith(("152", "153", "155", "156")):
                         item["is_warehouse"] = True
                 if saved_item["warehouse_code"]:
                     item["warehouse_code"] = saved_item["warehouse_code"]
