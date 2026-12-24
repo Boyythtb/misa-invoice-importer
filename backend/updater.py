@@ -42,7 +42,7 @@ def _build_ssl_context() -> ssl.SSLContext:
     return ctx
 
 
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.1.2"
 GITHUB_REPO = "Boyythtb/misa-invoice-importer"
 EXE_ASSET_NAME = "MISA_Invoice_Importer.exe"
 
@@ -135,19 +135,30 @@ def download_and_apply_update(download_url: str) -> dict[str, Any]:
         return {"ok": False, "error": "File tải về bị lỗi hoặc không đầy đủ."}
 
     ps1_path = Path(tempfile.gettempdir()) / "misa_invoice_updater.ps1"
+    log_escaped = str(Path(tempfile.gettempdir()) / "misa_invoice_updater.log").replace("'", "''")
     src_escaped = str(new_exe).replace("'", "''")
     dst_escaped = str(current_exe).replace("'", "''")
-    ps1_content = f"""Start-Sleep -Seconds 2
-for ($i = 0; $i -lt 20; $i++) {{
+    ps1_content = f"""$ErrorActionPreference = 'Stop'
+$logFile = '{log_escaped}'
+Start-Sleep -Seconds 2
+$moved = $false
+for ($i = 0; $i -lt 30; $i++) {{
     try {{
+        if ($i -eq 5) {{
+            Get-Process | Where-Object {{ $_.Path -eq '{dst_escaped}' }} | Stop-Process -Force -ErrorAction SilentlyContinue
+        }}
         Move-Item -LiteralPath '{src_escaped}' -Destination '{dst_escaped}' -Force -ErrorAction Stop
+        $moved = $true
         break
     }} catch {{
+        $_ | Out-String | Out-File -FilePath $logFile -Encoding utf8
         Start-Sleep -Seconds 1
     }}
 }}
-Remove-Item Env:_MEIPASS2 -ErrorAction SilentlyContinue
-Start-Process -LiteralPath '{dst_escaped}'
+if ($moved) {{
+    Remove-Item Env:_MEIPASS2 -ErrorAction SilentlyContinue
+    Start-Process -FilePath '{dst_escaped}'
+}}
 Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
 """
     ps1_path.write_text(ps1_content, encoding="utf-8-sig")
