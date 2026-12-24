@@ -61,7 +61,8 @@ FETCH_3_CASES_JS = r"""
       if (!rootPane) return null;
       const subPanes = Array.from(rootPane.querySelectorAll('.ant-tabs-tabpane-active'))
         .filter(p => p.offsetParent !== null);
-      return subPanes.length > 0 ? subPanes[0] : rootPane;
+      const withTable = subPanes.find(p => p.querySelector('table') || /Có\s+\d+\s+kết quả/i.test(p.innerText || ''));
+      return withTable || (subPanes.length > 0 ? subPanes[0] : rootPane);
     }
 
     function closeAllModals() {
@@ -1168,18 +1169,17 @@ FETCH_3_CASES_JS = r"""
             await sleep(600);
           }
 
-          const activeCasePane = getActiveSubPane(purchasePane) || purchasePane;
-          const dateState = await setDateRangeIfPossible(activeCasePane);
-          const selectedOk = await selectKetQuaKiemTra(c.option, activeCasePane);
+          const dateState = await setDateRangeIfPossible(purchasePane);
+          const selectedOk = await selectKetQuaKiemTra(c.option, purchasePane);
           setProgress(`Đã chọn "${c.label}" (ok=${selectedOk}, ngày=${dateState.fromVal}→${dateState.toVal}), bấm Tìm kiếm...`);
 
-          const subPaneBefore = getActiveSubPane(purchasePane) || activeCasePane;
+          const subPaneBefore = getActiveSubPane(purchasePane) || purchasePane;
           const prevTxtBefore = subPaneBefore.innerText || '';
           const prevTotalMatch = prevTxtBefore.match(/Có\s+\d+\s+kết quả/i);
           const prevFirstRow = subPaneBefore.querySelector('tbody.ant-table-tbody tr.ant-table-row, tbody.ant-table-tbody tr[data-row-key]');
           const prevSig = `${prevTotalMatch ? prevTotalMatch[0] : ''}|${prevFirstRow ? cleanText(prevFirstRow).slice(0, 60) : ''}`;
 
-          const searchBtn = findButtonByText('Tìm kiếm', activeCasePane) || findButtonByText('Tìm kiếm', purchasePane);
+          const searchBtn = findButtonByText('Tìm kiếm', purchasePane);
           if (searchBtn) {
             searchBtn.click();
             // Wait briefly for GDT spinner to kick in before polling for completion
@@ -1191,12 +1191,14 @@ FETCH_3_CASES_JS = r"""
             await waitForLoadingDone(20000);
           }
 
-          // Wait for "Có N kết quả" to be rendered & refreshed in the active sub-pane ONLY (never read hidden tab text)
+          // Wait for "Có N kết quả" to be rendered & refreshed in the active pane
           let totalExpected = null;
           for (let tTry = 0; tTry < 32; tTry++) {
-            const subPaneNow = getActiveSubPane(purchasePane) || activeCasePane;
+            const subPaneNow = getActiveSubPane(purchasePane) || purchasePane;
             const subTxt = subPaneNow.innerText || '';
-            const mTotal = subTxt.match(/Có\s+(\d+)\s+kết quả/i);
+            const mSub = subTxt.match(/Có\s+(\d+)\s+kết quả/i);
+            const mParent = (!mSub && tTry >= 12) ? (purchasePane.innerText || '').match(/Có\s+(\d+)\s+kết quả/i) : null;
+            const mTotal = mSub || mParent;
             if (mTotal) {
               const parsedTotal = parseInt(mTotal[1], 10);
               const visibleRowsNow = Array.from(subPaneNow.querySelectorAll('tbody.ant-table-tbody tr.ant-table-row, tbody.ant-table-tbody tr[data-row-key]'))
