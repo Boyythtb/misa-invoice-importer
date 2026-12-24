@@ -996,7 +996,7 @@ export default function App() {
                 >
                   {updateInfo?.has_update
                     ? `Mới v${updateInfo.latest_version}!`
-                    : `v${updateInfo?.current_version || '1.0.7'}`}
+                    : `v${updateInfo?.current_version || '1.0.8'}`}
                 </button>
                 <span className="text-[10px] font-medium text-slate-400">TCT → AMIS</span>
               </div>
@@ -2611,9 +2611,50 @@ export default function App() {
                 <div className="mb-2 flex items-center justify-between text-xs">
                   <span className="font-bold text-slate-700">Đối chiếu số lượng hóa đơn đã kiểm tra</span>
                   <span className="rounded-full bg-slate-200 px-2.5 py-0.5 font-bold text-slate-800">
-                    Tổng check: {fetchSummaryModal.statsSummary.totalChecked} HĐ
+                    Tổng check: {fetchSummaryModal.statsSummary.totalChecked}
+                    {typeof fetchSummaryModal.statsSummary.portalExpectedTotal === 'number'
+                      ? ` / ${fetchSummaryModal.statsSummary.portalExpectedTotal} HĐ`
+                      : ' HĐ'}
                   </span>
                 </div>
+                {typeof fetchSummaryModal.statsSummary.portalExpectedTotal === 'number' && (() => {
+                  const expTotal = fetchSummaryModal.statsSummary.portalExpectedTotal!
+                  const gotTotal = fetchSummaryModal.statsSummary.totalChecked
+                  const expCases = fetchSummaryModal.statsSummary.portalExpectedByCase || {}
+                  const gotCases = fetchSummaryModal.statsSummary.checkedByCase || {}
+                  const diffs = Object.keys(expCases)
+                    .map((k) => ({ label: k, exp: expCases[k] || 0, got: gotCases[k] || 0 }))
+                    .filter((d) => d.exp !== d.got)
+
+                  if (gotTotal === expTotal && diffs.length === 0) {
+                    return (
+                      <div className="mb-2 flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800">
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                        <span>Khớp đủ 100% với tổng trên Cổng Thuế ({gotTotal}/{expTotal} HĐ)</span>
+                      </div>
+                    )
+                  }
+                  return (
+                    <div className="mb-2 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-900">
+                      <div className="flex items-center gap-1.5 font-bold">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
+                        <span>
+                          Cảnh báo lệch số lượng: Cổng Thuế có {expTotal} HĐ, đã quét {gotTotal} HĐ!
+                        </span>
+                      </div>
+                      {diffs.length > 0 && (
+                        <ul className="mt-1 list-disc pl-5 text-[10px]">
+                          {diffs.map((d) => (
+                            <li key={d.label}>
+                              {d.label}: quét <strong>{d.got}</strong> / Cổng Thuế{' '}
+                              <strong>{d.exp}</strong>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )
+                })()}
                 <div className="grid grid-cols-3 gap-2 text-center text-xs">
                   <div className="rounded-lg border border-blue-100 bg-white p-2">
                     <div className="text-[11px] text-slate-500">HĐ Hàng hóa/DV</div>

@@ -23,7 +23,7 @@ GDT_PORTAL_URL = "https://hoadondientu.gdt.gov.vn/tra-cuu/tra-cuu-hoa-don"
 #   2. Clicks "Tìm kiếm" and waits for results
 #   3. Clicks each invoice row -> clicks "Xem hóa đơn" -> reads rendered modal DOM
 FETCH_3_CASES_JS = r"""
-(function(fromDateStr, toDateStr, retryTargets) {
+(function(fromDateStr, toDateStr, retryTargets, countOnly) {
   window.__gdtFetchCancel = false;
   window.__gdtFetchResult = { status: 'running', progress: 'Đang chuẩn bị đọc giao diện Cổng Thuế...' };
 
@@ -59,7 +59,8 @@ FETCH_3_CASES_JS = r"""
 
     function getActiveSubPane(rootPane) {
       if (!rootPane) return null;
-      const subPanes = Array.from(rootPane.querySelectorAll('.ant-tabs-tabpane-active'));
+      const subPanes = Array.from(rootPane.querySelectorAll('.ant-tabs-tabpane-active'))
+        .filter(p => p.offsetParent !== null);
       return subPanes.length > 0 ? subPanes[0] : rootPane;
     }
 
@@ -1102,6 +1103,11 @@ FETCH_3_CASES_JS = r"""
       const bankRecords = [];
       const statsSummary = {
         totalChecked: 0,
+        checkedByCase: {
+          'Đã cấp mã hóa đơn': 0,
+          'Cục Thuế đã nhận không mã': 0,
+          'Hóa đơn có mã khởi tạo từ máy tính tiền': 0
+        },
         replacedCount: 0,
         bankCount: 0,
         bankPreTax: 0,
@@ -1154,25 +1160,26 @@ FETCH_3_CASES_JS = r"""
           continue;
         }
         try {
-          setProgress(`Đang tra cứu (Mua vào): ${c.label}...`);
+          setProgress(countOnly ? `Kiểm tra tổng Cổng Thuế: ${c.label}...` : `Đang tra cứu (Mua vào): ${c.label}...`);
           const tabs = Array.from(purchasePane.querySelectorAll('.ant-tabs-tab, div[role="tab"], button'));
           const tabEl = tabs.find(t => cleanText(t) === c.tab && t.offsetParent !== null);
           if (tabEl) {
             tabEl.click();
-            await sleep(500);
+            await sleep(600);
           }
 
-          const dateState = await setDateRangeIfPossible(purchasePane);
-          const selectedOk = await selectKetQuaKiemTra(c.option, purchasePane);
+          const activeCasePane = getActiveSubPane(purchasePane) || purchasePane;
+          const dateState = await setDateRangeIfPossible(activeCasePane);
+          const selectedOk = await selectKetQuaKiemTra(c.option, activeCasePane);
           setProgress(`Đã chọn "${c.label}" (ok=${selectedOk}, ngày=${dateState.fromVal}→${dateState.toVal}), bấm Tìm kiếm...`);
 
-          const subPaneBefore = getActiveSubPane(purchasePane) || purchasePane;
+          const subPaneBefore = getActiveSubPane(purchasePane) || activeCasePane;
           const prevTxtBefore = subPaneBefore.innerText || '';
           const prevTotalMatch = prevTxtBefore.match(/Có\s+\d+\s+kết quả/i);
           const prevFirstRow = subPaneBefore.querySelector('tbody.ant-table-tbody tr.ant-table-row, tbody.ant-table-tbody tr[data-row-key]');
           const prevSig = `${prevTotalMatch ? prevTotalMatch[0] : ''}|${prevFirstRow ? cleanText(prevFirstRow).slice(0, 60) : ''}`;
 
-          const searchBtn = findButtonByText('Tìm kiếm', purchasePane);
+          const searchBtn = findButtonByText('Tìm kiếm', activeCasePane) || findButtonByText('Tìm kiếm', purchasePane);
           if (searchBtn) {
             searchBtn.click();
             // Wait briefly for GDT spinner to kick in before polling for completion
@@ -1184,14 +1191,12 @@ FETCH_3_CASES_JS = r"""
             await waitForLoadingDone(20000);
           }
 
-          // Wait for "Có N kết quả" to be rendered & refreshed in the active pane BEFORE scraping
+          // Wait for "Có N kết quả" to be rendered & refreshed in the active sub-pane ONLY (never read hidden tab text)
           let totalExpected = null;
-          for (let tTry = 0; tTry < 30; tTry++) {
-            const subPaneNow = getActiveSubPane(purchasePane) || purchasePane;
+          for (let tTry = 0; tTry < 32; tTry++) {
+            const subPaneNow = getActiveSubPane(purchasePane) || activeCasePane;
             const subTxt = subPaneNow.innerText || '';
-            const mSub = subTxt.match(/Có\s+(\d+)\s+kết quả/i);
-            const mParent = !mSub ? (purchasePane.innerText || '').match(/Có\s+(\d+)\s+kết quả/i) : null;
-            const mTotal = mSub || mParent;
+            const mTotal = subTxt.match(/Có\s+(\d+)\s+kết quả/i);
             if (mTotal) {
               const parsedTotal = parseInt(mTotal[1], 10);
               const visibleRowsNow = Array.from(subPaneNow.querySelectorAll('tbody.ant-table-tbody tr.ant-table-row, tbody.ant-table-tbody tr[data-row-key]'))
@@ -1199,7 +1204,7 @@ FETCH_3_CASES_JS = r"""
               const firstRowNow = visibleRowsNow[0];
               const sigNow = `${mTotal[0]}|${firstRowNow ? cleanText(firstRowNow).slice(0, 60) : ''}`;
               const changed = sigNow !== prevSig;
-              if ((parsedTotal === 0 && tTry >= 10) || (parsedTotal > 0 && visibleRowsNow.length > 0 && (changed || tTry >= 6)) || tTry >= 24) {
+              if ((parsedTotal === 0 && tTry >= 10) || (parsedTotal > 0 && visibleRowsNow.length > 0 && (changed || tTry >= 6)) || tTry >= 26) {
                 totalExpected = parsedTotal;
                 break;
               }
@@ -1213,10 +1218,17 @@ FETCH_3_CASES_JS = r"""
             continue;
           }
 
-          setProgress(`${c.label}: Tìm thấy ${totalExpected} kết quả (0/${totalExpected}), bắt đầu mở...`);
           if (!caseTargets) {
             statsSummary.totalChecked += totalExpected;
+            statsSummary.checkedByCase[c.label] = (statsSummary.checkedByCase[c.label] || 0) + totalExpected;
           }
+
+          if (countOnly) {
+            caseCounts[c.label] = totalExpected;
+            continue;
+          }
+
+          setProgress(`${c.label}: Tìm thấy ${totalExpected} kết quả (0/${totalExpected}), bắt đầu mở...`);
 
           const beforeCount = results.length;
           if (totalExpected > 0) {
@@ -1251,7 +1263,7 @@ FETCH_3_CASES_JS = r"""
   })();
 
   return 'started';
-})(__FROM_DATE__, __TO_DATE__, __RETRY_TARGETS__);
+})(__FROM_DATE__, __TO_DATE__, __RETRY_TARGETS__, __COUNT_ONLY__);
 """
 
 
@@ -1399,12 +1411,14 @@ def build_fetch_js(
     from_date_ddmmyyyy: str,
     to_date_ddmmyyyy: str,
     retry_targets: list[dict[str, Any]] | None = None,
+    count_only: bool = False,
 ) -> str:
     return (
         FETCH_3_CASES_JS
         .replace("__FROM_DATE__", json.dumps(from_date_ddmmyyyy))
         .replace("__TO_DATE__", json.dumps(to_date_ddmmyyyy))
         .replace("__RETRY_TARGETS__", json.dumps(retry_targets))
+        .replace("__COUNT_ONLY__", "true" if count_only else "false")
     )
 
 

@@ -255,8 +255,41 @@ class DesktopApi:
             "bankPreTax": 0.0,
             "bankVat": 0.0,
             "bankPayment": 0.0,
+            "checkedByCase": {
+                "Đã cấp mã hóa đơn": 0,
+                "Cục Thuế đã nhận không mã": 0,
+                "Hóa đơn có mã khởi tạo từ máy tính tiền": 0,
+            },
+            "portalExpectedTotal": None,
+            "portalExpectedByCase": None,
         }
         mode_tag = "[Quét lại lỗi] " if retry_by_chunk is not None else ""
+
+        # Preflight count check across the full period (when <= 31 days) so the user can verify 0 missed invoices
+        if retry_by_chunk is None and len(chunks) > 1:
+            try:
+                full_from, full_to = chunks[0][0], chunks[-1][1]
+                d_start = datetime.strptime(full_from, "%d/%m/%Y")
+                d_end = datetime.strptime(full_to, "%d/%m/%Y")
+                if (d_end - d_start).days <= 31:
+                    self._gdt_progress = f"Đang kiểm tra tổng số hóa đơn cả kỳ ({full_from}–{full_to}) trên Cổng Thuế..."
+                    self._gdt_window.evaluate_js(build_fetch_js(full_from, full_to, count_only=True))
+                    for _ in range(160):  # up to 40s
+                        if self._gdt_cancel_requested or self._gdt_window is None:
+                            break
+                        time.sleep(0.25)
+                        st = self._gdt_window.evaluate_js("window.__gdtFetchResult")
+                        if isinstance(st, dict) and st.get("status") == "done":
+                            pl = st.get("payload") or {}
+                            if pl.get("ok"):
+                                ps = pl.get("statsSummary") or {}
+                                agg_summary["portalExpectedTotal"] = int(ps.get("totalChecked") or 0)
+                                agg_summary["portalExpectedByCase"] = ps.get("checkedByCase") or {}
+                                with log_file.open("a", encoding="utf-8") as lf:
+                                    lf.write(f"[{datetime.now().strftime('%H:%M:%S')}] [Kiểm tra tổng {full_from}–{full_to}] portalExpectedTotal={agg_summary['portalExpectedTotal']} byCase={agg_summary['portalExpectedByCase']}\n")
+                            break
+            except Exception:
+                pass
 
         for idx, (c_from, c_to) in enumerate(chunks, start=1):
             if self._gdt_cancel_requested:
@@ -348,6 +381,8 @@ class DesktopApi:
             chunk_sum = data.get("statsSummary") or {}
             agg_summary["totalChecked"] += int(chunk_sum.get("totalChecked") or 0)
             agg_summary["replacedCount"] += int(chunk_sum.get("replacedCount") or 0)
+            for ck, cv in (chunk_sum.get("checkedByCase") or {}).items():
+                agg_summary["checkedByCase"][ck] = agg_summary["checkedByCase"].get(ck, 0) + int(cv or 0)
 
             if self._gdt_cancel_requested:
                 cancelled = True

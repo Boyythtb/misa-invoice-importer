@@ -74,6 +74,9 @@ export interface GdtStatsSummary {
   bankPreTax: number
   bankVat: number
   bankPayment: number
+  checkedByCase?: Record<string, number>
+  portalExpectedTotal?: number | null
+  portalExpectedByCase?: Record<string, number> | null
 }
 
 export interface FailedGdtItem {
