@@ -996,7 +996,7 @@ export default function App() {
                 >
                   {updateInfo?.has_update
                     ? `Mới v${updateInfo.latest_version}!`
-                    : `v${updateInfo?.current_version || '1.0.9'}`}
+                    : `v${updateInfo?.current_version || '1.1.0'}`}
                 </button>
                 <span className="text-[10px] font-medium text-slate-400">TCT → AMIS</span>
               </div>
@@ -1340,40 +1340,59 @@ export default function App() {
                   {[
                     {
                       title: '1. Đã cấp mã hóa đơn',
+                      caseKey: 'Đã cấp mã hóa đơn',
                       desc: 'Hóa đơn điện tử có mã của cơ quan thuế',
                       match: gdtStats.find((s) => s.label.includes('Đã cấp mã')),
                       badge: 'bg-blue-100 text-blue-700',
                     },
                     {
                       title: '2. Cục Thuế đã nhận không mã',
+                      caseKey: 'Cục Thuế đã nhận không mã',
                       desc: 'Hóa đơn không mã (điện, nước, ngân hàng...)',
                       match: gdtStats.find((s) => s.label.includes('không mã')),
                       badge: 'bg-emerald-100 text-emerald-700',
                     },
                     {
                       title: '3. Khởi tạo từ máy tính tiền',
+                      caseKey: 'Hóa đơn có mã khởi tạo từ máy tính tiền',
                       desc: 'Hóa đơn siêu thị, ăn uống, bán lẻ MTT',
                       match: gdtStats.find((s) => s.label.includes('máy tính tiền')),
                       badge: 'bg-violet-100 text-violet-700',
                     },
-                  ].map((c) => (
-                    <div
-                      key={c.title}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-3"
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate text-xs font-bold text-slate-800">{c.title}</div>
-                        <div className="mt-0.5 truncate text-[11px] text-slate-500">{c.desc}</div>
-                      </div>
-                      <span
-                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums ${
-                          c.match ? c.badge : 'bg-slate-200/70 text-slate-500'
-                        }`}
+                  ].map((c) => {
+                    const expVal = gdtSummary?.portalExpectedByCase?.[c.caseKey]
+                    const gotVal = gdtSummary?.checkedByCase?.[c.caseKey]
+                    const hasRatio = typeof expVal === 'number' && typeof gotVal === 'number'
+                    const ratioOk = hasRatio && gotVal >= expVal
+                    return (
+                      <div
+                        key={c.title}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-3"
                       >
-                        {c.match ? `${c.match.count} HĐ` : 'Sẵn sàng'}
-                      </span>
-                    </div>
-                  ))}
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-bold text-slate-800">{c.title}</div>
+                          <div className="mt-0.5 truncate text-[11px] text-slate-500">{c.desc}</div>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums ${
+                            hasRatio
+                              ? ratioOk
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-rose-100 text-rose-700'
+                              : c.match
+                              ? c.badge
+                              : 'bg-slate-200/70 text-slate-500'
+                          }`}
+                        >
+                          {hasRatio
+                            ? `${gotVal}/${expVal}`
+                            : c.match
+                            ? `${c.match.count} HĐ`
+                            : 'Sẵn sàng'}
+                        </span>
+                      </div>
+                    )
+                  })}
                 </div>
               </div>
 

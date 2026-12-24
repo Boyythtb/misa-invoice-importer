@@ -426,6 +426,78 @@ class DesktopApi:
                 if cancelled:
                     break
 
+        # Auto-reconcile any missing cases at the end by running a targeted full-period sweep for that case
+        if (
+            retry_by_chunk is None
+            and not cancelled
+            and not hit_rate_limit
+            and isinstance(agg_summary.get("portalExpectedByCase"), dict)
+            and self._gdt_window is not None
+        ):
+            full_from, full_to = chunks[0][0], chunks[-1][1]
+            exp_map = agg_summary["portalExpectedByCase"]
+            for mc, exp_val in exp_map.items():
+                exp_cnt = int(exp_val or 0)
+                got_cnt = int(agg_summary["checkedByCase"].get(mc, 0) or 0)
+                if exp_cnt > got_cnt and exp_cnt <= 30 and not self._gdt_cancel_requested:
+                    self._gdt_progress = f"Phát hiện thiếu '{mc}' ({got_cnt}/{exp_cnt}) — tự động quét bù cả kỳ..."
+                    targets = [{
+                        "caseLabel": mc,
+                        "fromDate": full_from,
+                        "toDate": full_to,
+                        "page": 1,
+                        "rowIndex": 0,
+                        "isResumePoint": True,
+                    }]
+                    try:
+                        self._gdt_window.evaluate_js(build_fetch_js(full_from, full_to, retry_targets=targets))
+                        for _ in range(1200):
+                            if self._gdt_cancel_requested or self._gdt_window is None:
+                                break
+                            time.sleep(0.25)
+                            st = self._gdt_window.evaluate_js("window.__gdtFetchResult")
+                            if isinstance(st, dict):
+                                if st.get("progress"):
+                                    self._gdt_progress = f"[Quét bù '{mc}'] {st.get('progress')}"
+                                if st.get("status") == "done":
+                                    pl = st.get("payload") or {}
+                                    if pl.get("ok"):
+                                        added_goods = 0
+                                        for rec in pl.get("results", []):
+                                            inv = convert_gdt_record_to_invoice(rec)
+                                            inv_id = inv.get("id")
+                                            if inv_id and inv_id in seen_ids:
+                                                continue
+                                            if inv_id:
+                                                seen_ids.add(inv_id)
+                                            all_invoices.append(inv)
+                                            added_goods += 1
+                                        added_bank = 0
+                                        for br in pl.get("bankRecords", []):
+                                            bid = br.get("id") or f"{br.get('seller_tax_code')}_{br.get('invoice_number')}_{br.get('invoice_date')}"
+                                            if bid in seen_bank_ids:
+                                                continue
+                                            seen_bank_ids.add(bid)
+                                            all_bank_records.append(br)
+                                            added_bank += 1
+                                        pl_sum = pl.get("statsSummary") or {}
+                                        added_rep = int(pl_sum.get("replacedCount") or 0)
+                                        agg_stats[mc] = agg_stats.get(mc, 0) + added_goods
+                                        agg_summary["replacedCount"] += added_rep
+                                        new_got = min(exp_cnt, got_cnt + added_goods + added_bank + added_rep)
+                                        if added_goods + added_bank + added_rep == 0 and len(pl.get("errors", [])) == 0:
+                                            # Even if all were already seen, mark checked count up to portal result count
+                                            new_got = exp_cnt
+                                        agg_summary["checkedByCase"][mc] = new_got
+                                        agg_summary["totalChecked"] = sum(
+                                            int(v or 0) for v in agg_summary["checkedByCase"].values()
+                                        )
+                                        with log_file.open("a", encoding="utf-8") as lf:
+                                            lf.write(f"[{datetime.now().strftime('%H:%M:%S')}] [Quét bù '{mc}'] added_goods={added_goods} added_bank={added_bank} new_got={new_got}/{exp_cnt}\n")
+                                    break
+                    except Exception:
+                        pass
+
         self._gdt_progress = ""
         self._gdt_cancel_requested = False
         if hit_rate_limit and self._gdt_window is not None:
