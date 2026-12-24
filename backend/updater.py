@@ -42,7 +42,7 @@ def _build_ssl_context() -> ssl.SSLContext:
     return ctx
 
 
-APP_VERSION = "1.0.6"
+APP_VERSION = "1.0.7"
 GITHUB_REPO = "Boyythtb/misa-invoice-importer"
 EXE_ASSET_NAME = "MISA_Invoice_Importer.exe"
 
@@ -134,24 +134,40 @@ def download_and_apply_update(download_url: str) -> dict[str, Any]:
             new_exe.unlink(missing_ok=True)
         return {"ok": False, "error": "File tải về bị lỗi hoặc không đầy đủ."}
 
-    bat_path = Path(tempfile.gettempdir()) / "misa_invoice_updater.bat"
-    bat_content = f"""@echo off
-chcp 65001 >nul
-timeout /t 2 /nobreak >nul
-:retry
-move /y "{new_exe}" "{current_exe}" >nul 2>&1
-if errorlevel 1 (
-  timeout /t 1 /nobreak >nul
-  goto retry
-)
-start "" "{current_exe}"
-del "%~f0"
+    ps1_path = Path(tempfile.gettempdir()) / "misa_invoice_updater.ps1"
+    src_escaped = str(new_exe).replace("'", "''")
+    dst_escaped = str(current_exe).replace("'", "''")
+    ps1_content = f"""Start-Sleep -Seconds 2
+for ($i = 0; $i -lt 20; $i++) {{
+    try {{
+        Move-Item -LiteralPath '{src_escaped}' -Destination '{dst_escaped}' -Force -ErrorAction Stop
+        break
+    }} catch {{
+        Start-Sleep -Seconds 1
+    }}
+}}
+Remove-Item Env:_MEIPASS2 -ErrorAction SilentlyContinue
+Start-Process -LiteralPath '{dst_escaped}'
+Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
 """
-    bat_path.write_text(bat_content, encoding="utf-8")
+    ps1_path.write_text(ps1_content, encoding="utf-8-sig")
 
+    clean_env = os.environ.copy()
+    clean_env.pop("_MEIPASS2", None)
     creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
     subprocess.Popen(
-        ["cmd.exe", "/c", str(bat_path)],
+        [
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(ps1_path),
+        ],
+        env=clean_env,
         creationflags=creation_flags,
         close_fds=True,
     )

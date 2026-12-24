@@ -288,21 +288,31 @@ FETCH_3_CASES_JS = r"""
         return String(inputEl.value || '').trim() === target.formatted;
       }
 
-      if (fromInput) {
-        await pickOneDate(fromInput, fromDateStr);
-        if (String(fromInput.value || '').trim() !== fromDateStr) {
-          await sleep(250);
-          await pickOneDate(fromInput, fromDateStr);
+      const oldToObj = toInput ? parseDMY(String(toInput.value || '').trim()) : null;
+      const newFromObj = parseDMY(fromDateStr);
+      const toBeforeFrom = Boolean(
+        oldToObj && newFromObj && (
+          newFromObj.year > oldToObj.year ||
+          (newFromObj.year === oldToObj.year && (newFromObj.month > oldToObj.month ||
+            (newFromObj.month === oldToObj.month && newFromObj.day > oldToObj.day)))
+        )
+      );
+
+      async function applyBothInOrder(toFirst) {
+        if (toFirst) {
+          if (toInput) { await pickOneDate(toInput, toDateStr); await sleep(150); }
+          if (fromInput) { await pickOneDate(fromInput, fromDateStr); await sleep(150); }
+        } else {
+          if (fromInput) { await pickOneDate(fromInput, fromDateStr); await sleep(150); }
+          if (toInput) { await pickOneDate(toInput, toDateStr); await sleep(150); }
         }
-        await sleep(150);
       }
-      if (toInput) {
-        await pickOneDate(toInput, toDateStr);
-        if (String(toInput.value || '').trim() !== toDateStr) {
-          await sleep(250);
-          await pickOneDate(toInput, toDateStr);
-        }
-        await sleep(150);
+
+      await applyBothInOrder(toBeforeFrom);
+      if ((fromInput && String(fromInput.value || '').trim() !== fromDateStr) ||
+          (toInput && String(toInput.value || '').trim() !== toDateStr)) {
+        await sleep(250);
+        await applyBothInOrder(!toBeforeFrom);
       }
       return {
         fromVal: fromInput ? String(fromInput.value || '').trim() : 'N/A',
@@ -1156,16 +1166,27 @@ FETCH_3_CASES_JS = r"""
           const selectedOk = await selectKetQuaKiemTra(c.option, purchasePane);
           setProgress(`Đã chọn "${c.label}" (ok=${selectedOk}, ngày=${dateState.fromVal}→${dateState.toVal}), bấm Tìm kiếm...`);
 
+          const subPaneBefore = getActiveSubPane(purchasePane) || purchasePane;
+          const prevTxtBefore = subPaneBefore.innerText || '';
+          const prevTotalMatch = prevTxtBefore.match(/Có\s+\d+\s+kết quả/i);
+          const prevFirstRow = subPaneBefore.querySelector('tbody.ant-table-tbody tr.ant-table-row, tbody.ant-table-tbody tr[data-row-key]');
+          const prevSig = `${prevTotalMatch ? prevTotalMatch[0] : ''}|${prevFirstRow ? cleanText(prevFirstRow).slice(0, 60) : ''}`;
+
           const searchBtn = findButtonByText('Tìm kiếm', purchasePane);
           if (searchBtn) {
             searchBtn.click();
-            await sleep(800);
+            // Wait briefly for GDT spinner to kick in before polling for completion
+            for (let sp = 0; sp < 6; sp++) {
+              await sleep(200);
+              const spinning = Array.from(document.querySelectorAll('.ant-spin-spinning')).some(s => s.offsetParent !== null);
+              if (spinning) break;
+            }
             await waitForLoadingDone(20000);
           }
 
-          // Wait for "Có N kết quả" to be rendered in the active pane BEFORE scraping
+          // Wait for "Có N kết quả" to be rendered & refreshed in the active pane BEFORE scraping
           let totalExpected = null;
-          for (let tTry = 0; tTry < 24; tTry++) {
+          for (let tTry = 0; tTry < 30; tTry++) {
             const subPaneNow = getActiveSubPane(purchasePane) || purchasePane;
             const subTxt = subPaneNow.innerText || '';
             const mSub = subTxt.match(/Có\s+(\d+)\s+kết quả/i);
@@ -1175,7 +1196,10 @@ FETCH_3_CASES_JS = r"""
               const parsedTotal = parseInt(mTotal[1], 10);
               const visibleRowsNow = Array.from(subPaneNow.querySelectorAll('tbody.ant-table-tbody tr.ant-table-row, tbody.ant-table-tbody tr[data-row-key]'))
                 .filter(r => r.offsetParent !== null);
-              if ((parsedTotal === 0 && tTry >= 3) || visibleRowsNow.length > 0 || tTry >= 12) {
+              const firstRowNow = visibleRowsNow[0];
+              const sigNow = `${mTotal[0]}|${firstRowNow ? cleanText(firstRowNow).slice(0, 60) : ''}`;
+              const changed = sigNow !== prevSig;
+              if ((parsedTotal === 0 && tTry >= 10) || (parsedTotal > 0 && visibleRowsNow.length > 0 && (changed || tTry >= 6)) || tTry >= 24) {
                 totalExpected = parsedTotal;
                 break;
               }

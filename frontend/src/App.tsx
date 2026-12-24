@@ -996,7 +996,7 @@ export default function App() {
                 >
                   {updateInfo?.has_update
                     ? `Mới v${updateInfo.latest_version}!`
-                    : `v${updateInfo?.current_version || '1.0.6'}`}
+                    : `v${updateInfo?.current_version || '1.0.7'}`}
                 </button>
                 <span className="text-[10px] font-medium text-slate-400">TCT → AMIS</span>
               </div>
