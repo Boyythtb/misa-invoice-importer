@@ -17,6 +17,7 @@ import webview
 
 from backend.credentials_store import CredentialsStore
 from backend.excel_exporter import export_invoices_to_excel
+from backend.invoice_list_exporter import export_invoice_list_to_excel
 from backend.gdt_portal import (
     CHECK_GDT_LOGGED_IN_JS,
     GDT_PORTAL_URL,
@@ -710,6 +711,47 @@ class DesktopApi:
             }
         except Exception as exc:
             return {"ok": False, "error": f"Lỗi khi xuất Excel: {exc}"}
+        return {"ok": True, "cancelled": False, "path": str(out_path)}
+
+    def export_invoice_list_excel(
+        self,
+        invoices: list[dict[str, Any]],
+        date_from: str = "",
+        date_to: str = "",
+    ) -> dict[str, Any]:
+        """Export the 19-column GDT-style DANH SÁCH HÓA ĐƠN Excel summary."""
+        if not self._window:
+            return {"ok": False, "error": "Cửa sổ chưa sẵn sàng."}
+        if not invoices:
+            return {"ok": False, "error": "Chưa có hóa đơn nào để xuất bảng kê."}
+
+        default_name = f"Danh_sach_hoa_don_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
+        save_path = self._window.create_file_dialog(
+            webview.FileDialog.SAVE,
+            save_filename=default_name,
+            file_types=("Excel Workbook (*.xlsx)",),
+        )
+        if not save_path:
+            return {"ok": True, "cancelled": True}
+
+        target = save_path[0] if isinstance(save_path, (list, tuple)) else save_path
+        if not str(target).lower().endswith(".xlsx"):
+            target = f"{target}.xlsx"
+
+        try:
+            out_path = export_invoice_list_to_excel(
+                invoices,
+                target,
+                date_from=date_from,
+                date_to=date_to,
+            )
+        except PermissionError:
+            return {
+                "ok": False,
+                "error": "Không thể ghi file Excel vì file đang được mở ở chương trình khác. Hãy đóng file Excel rồi thử lại.",
+            }
+        except Exception as exc:
+            return {"ok": False, "error": f"Lỗi khi xuất bảng kê Excel: {exc}"}
         return {"ok": True, "cancelled": False, "path": str(out_path)}
 
     def open_misa_and_prepare(self, invoices: list[dict[str, Any]]) -> dict[str, Any]:

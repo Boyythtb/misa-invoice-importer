@@ -145,6 +145,16 @@ declare global {
           path?: string
           error?: string
         }>
+        export_invoice_list_excel: (
+          invoices: ParsedInvoice[],
+          dateFrom?: string,
+          dateTo?: string
+        ) => Promise<{
+          ok: boolean
+          cancelled?: boolean
+          path?: string
+          error?: string
+        }>
         open_gdt_portal: () => Promise<{
           ok: boolean
           already_open?: boolean

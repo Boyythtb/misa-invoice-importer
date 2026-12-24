@@ -960,6 +960,32 @@ export default function App() {
     }
   }
 
+  const handleExportInvoiceListExcel = async () => {
+    const api = window.pywebview?.api
+    if (!api) return
+    if (!invoices.length) {
+      showToast('error', 'Chưa có hóa đơn nào để xuất bảng kê.')
+      return
+    }
+    setIsBusy(true)
+    try {
+      const res = await api.export_invoice_list_excel(
+        invoices,
+        toDDMMYYYY(fromDate),
+        toDDMMYYYY(toDate)
+      )
+      if (!res.ok) {
+        showToast('error', res.error || 'Lỗi khi xuất file bảng kê hóa đơn.')
+        return
+      }
+      if (!res.cancelled && res.path) {
+        showToast('success', `Đã xuất file Bảng kê hóa đơn tại: ${res.path}`)
+      }
+    } finally {
+      setIsBusy(false)
+    }
+  }
+
   const hasData = invoices.length > 0 || bankInvoices.length > 0
 
   const parsedProgress = useMemo(() => {
@@ -2333,6 +2359,14 @@ export default function App() {
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        onClick={handleExportInvoiceListExcel}
+                        disabled={isBusy}
+                        className="inline-flex items-center gap-2 rounded-xl border border-amber-500 bg-amber-50/70 px-4 py-3 text-sm font-bold text-amber-800 transition hover:bg-amber-100 disabled:opacity-50"
+                      >
+                        <FileSpreadsheet className="h-4 w-4" />
+                        Xuất bảng kê HĐ mẫu...
+                      </button>
                       <button
                         onClick={handleExportExcel}
                         disabled={isBusy}
